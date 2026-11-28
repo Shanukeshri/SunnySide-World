@@ -1821,6 +1821,9 @@ export class SurvivalEngine {
   public player: {
     x: number;
     y: number;
+    z: number;
+    vz: number;
+    isGrounded: boolean;
     vx: number;
     vy: number;
     direction: Direction;
@@ -2004,6 +2007,9 @@ export class SurvivalEngine {
     this.player = {
       x: spawnX,
       y: spawnY,
+      z: 0,
+      vz: 0,
+      isGrounded: true,
       vx: 0,
       vy: 0,
       direction: "DOWN",
@@ -2579,6 +2585,39 @@ export class SurvivalEngine {
       }
     }
 
+    // ── 3D Vertical Coordinate & Step-Up Movement Physics ──
+    const footTileX = Math.round(this.player.x);
+    const footTileY = Math.round(this.player.y);
+    const targetSurfaceZ = this.getSurfaceZAt(footTileX, footTileY);
+
+    if (this.player.vz !== 0 || !this.player.isGrounded) {
+      // In-air vertical physics (jumping or falling)
+      const GRAVITY = 18.0;
+      this.player.vz -= GRAVITY * dt;
+      this.player.z += this.player.vz * dt;
+
+      if (this.player.z <= targetSurfaceZ) {
+        // Landed on surface (ground or top of placed block)
+        this.player.z = targetSurfaceZ;
+        this.player.vz = 0;
+        this.player.isGrounded = true;
+      }
+    } else {
+      // Grounded movement: smooth stepping and falling off cliffs
+      if (this.player.z < targetSurfaceZ) {
+        // Step up smoothly onto elevated surface
+        const stepRate = 12.0;
+        this.player.z = Math.min(targetSurfaceZ, this.player.z + stepRate * dt);
+      } else if (this.player.z > targetSurfaceZ + 0.08) {
+        // Stepped off an elevated ledge / block: start falling!
+        this.player.isGrounded = false;
+        this.player.vz = 0;
+      } else {
+        this.player.z = targetSurfaceZ;
+        this.player.isGrounded = true;
+      }
+    }
+
     // Surface-aware footsteps and particle FX
     if (this.player.vx !== 0 || this.player.vy !== 0) {
       this.footstepTimer -= dt;
@@ -2694,11 +2733,13 @@ export class SurvivalEngine {
   public jump(): void {
     if (
       this.player.isDead ||
-      this.player.hopTimer > 0 ||
+      (this.player.hopTimer > 0 && !this.player.isGrounded) ||
       this.player.isSwimming
     )
       return;
     this.player.hopTimer = 0.55;
+    this.player.vz = 5.5;
+    this.player.isGrounded = false;
     GameAudio.playJump();
   }
 
@@ -2711,6 +2752,8 @@ export class SurvivalEngine {
     const footY = y + 0.65;
     const rx = 0.28;
     const ry = 0.20;
+
+    const curZ = this.player ? this.player.z : 0;
 
     // Check 4 corners + center foot point + 4 edge midpoints for robust diagonal collision.
     // This prevents corner-cutting through diagonally adjacent water/blocked tiles.
@@ -2732,16 +2775,25 @@ export class SurvivalEngine {
       const tx = Math.floor(p.x);
       const ty = Math.floor(p.y);
       const tile = this.worldManager.getTile(tx, ty);
+      const topBlock = this.getTopBlock(tx, ty);
+      const targetSurfaceZ = topBlock ? topBlock.z + 1 : 0;
+
+      // Vertical 3D Collision: Obstacle or block stack higher than 1 tier acts as a wall
+      if (targetSurfaceZ > curZ + 1.25) {
+        return false;
+      }
+
       const isBridge =
         tile.isBridge ||
         tile.terrain?.startsWith("bridge_") ||
+        targetSurfaceZ >= 1 || // Placed 3D blocks elevate player above water
         this.placedStructures.some(
           (s) => s.type === "wood_bridge" && s.x === tx && s.y === ty,
         );
 
-      // Water blocks movement UNLESS there is a wooden bridge spanning this tile
+      // Water blocks movement UNLESS elevated on a bridge or placed 3D block
       if (tile.isWater && !isBridge) return false;
-      // Blocked tile stops movement UNLESS it's a bridge marked unblocked
+      // Blocked tile stops movement UNLESS elevated on a bridge or placed 3D block
       if (tile.isBlocked && !isBridge) return false;
     }
     if (this.isBlockedByStructure(footX, footY)) return false;
@@ -2790,17 +2842,6 @@ export class SurvivalEngine {
         if (Math.abs(footX - sx) < 0.62 && Math.abs(footY - sy) < 0.62) {
           return true;
         }
-      }
-    }
-
-    // Placed 3D Blocks at ground tier (Z = 0)
-    const gx = Math.round(footX - 0.5);
-    const gy = Math.round(footY - 0.5);
-    if (this.blockMap.has(`${gx},${gy},0`)) {
-      const sx = gx + 0.5;
-      const sy = gy + 0.5;
-      if (Math.abs(footX - sx) < 0.62 && Math.abs(footY - sy) < 0.62) {
-        return true;
       }
     }
 
@@ -4527,10 +4568,17 @@ export class SurvivalEngine {
     return this.blockMap.get(`${Math.round(x)},${Math.round(y)},${z}`);
   }
 
+  public getSurfaceZAt(x: number, y: number): number {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const top = this.getTopBlock(rx, ry);
+    return top ? top.z + 1 : 0;
+  }
+
   public getTopBlock(x: number, y: number): Placed3DBlock | null {
     const rx = Math.round(x);
     const ry = Math.round(y);
-    for (let z = 3; z >= 0; z--) {
+    for (let z = 5; z >= 0; z--) {
       const b = this.blockMap.get(`${rx},${ry},${z}`);
       if (b) return b;
     }
@@ -4540,12 +4588,12 @@ export class SurvivalEngine {
   public canPlaceBlockAt(x: number, y: number, z: number): boolean {
     const rx = Math.round(x);
     const ry = Math.round(y);
-    if (z < 0 || z > 3) return false;
+    if (z < 0 || z > 5) return false;
 
     if (this.blockMap.has(`${rx},${ry},${z}`)) return false;
 
     const tile = this.worldManager.getTile(rx, ry);
-    if (tile.isWater && !tile.isBridge) return false;
+    if (tile.isWater && !tile.isBridge && z === 0) return false;
 
     if (z > 0) {
       const support = this.blockMap.get(`${rx},${ry},${z - 1}`);
@@ -4559,8 +4607,12 @@ export class SurvivalEngine {
       return false;
     }
 
-    if (z === 0 && Math.hypot(this.player.x - (rx + 0.5), this.player.y - (ry + 0.5)) < 0.7) {
-      return false;
+    const isUnderPlayer = Math.hypot(this.player.x - (rx + 0.5), this.player.y - (ry + 0.5)) < 0.65;
+    if (isUnderPlayer) {
+      // Disallow only if player's current body overlaps the block volume
+      if (this.player.z < z + 0.95 && this.player.z + 1.2 > z) {
+        return false;
+      }
     }
 
     return true;
@@ -4601,11 +4653,6 @@ export class SurvivalEngine {
 
     this.placedBlocks.push(block);
     this.blockMap.set(`${rx},${ry},${z}`, block);
-
-    if (z === 0) {
-      const tile = this.worldManager.getTile(rx, ry);
-      tile.isBlocked = true;
-    }
 
     GameAudio.playBuild();
     const particleColor =
@@ -4664,7 +4711,7 @@ export class SurvivalEngine {
       this.placedBlocks = this.placedBlocks.filter((b) => b !== block);
       this.blockMap.delete(`${rx},${ry},${z}`);
 
-      for (let topZ = z + 1; topZ <= 3; topZ++) {
+      for (let topZ = z + 1; topZ <= 5; topZ++) {
         const higher = this.blockMap.get(`${rx},${ry},${topZ}`);
         if (higher) {
           this.placedBlocks = this.placedBlocks.filter((b) => b !== higher);

@@ -2,6 +2,7 @@ import { Animal } from './Animal';
 import { HeartParticle } from './types';
 import { LivingEntity } from './LivingEntity';
 import { SPECIES_CONFIGS } from './speciesConfig';
+import { getMasterTilesheetImage, getAtlasRect } from '../data/masterTilesheetData';
 
 export interface HumanAnimDef {
   folder: string;
@@ -35,120 +36,23 @@ export const HUMAN_ANIMATIONS: Record<string, HumanAnimDef> = {
 };
 
 export class LifeformRenderer {
+  private masterTilesheetImg: HTMLImageElement;
   private imageCache: Map<string, HTMLImageElement> = new Map();
   private loadedImages: Set<string> = new Set();
 
   constructor() {
-    // 1. Preload species sprites (animals)
-    Object.values(SPECIES_CONFIGS).forEach((cfg) => {
-      this.preloadImage(cfg.spriteAsset.sheetPath);
-    });
-
-    // 2. Preload all human animation base sheets and paired tool movement sheets
-    Object.values(HUMAN_ANIMATIONS).forEach((anim) => {
-      this.preloadImage(
-        `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${anim.folder}/base_${anim.prefix}_strip${anim.totalFrames}.png`
-      );
-      this.preloadImage(
-        `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${anim.folder}/tools_${anim.prefix}_strip${anim.totalFrames}.png`
-      );
-    });
-
-    // 3. Preload all human hairstyles across common animations
-    const hairstyles = ['mophair', 'bowlhair', 'curlyhair', 'longhair', 'shorthair', 'spikeyhair'];
-    const commonActions = ['WALKING', 'WALK', 'IDLE', 'RUN', 'CARRY', 'ATTACK', 'AXE', 'MINING', 'DIG', 'WATERING', 'HAMMERING', 'JUMP'];
-    for (const h of hairstyles) {
-      for (const actKey of commonActions) {
-        const anim = HUMAN_ANIMATIONS[actKey];
-        if (anim) {
-          this.preloadImage(
-            `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${anim.folder}/${h}_${anim.prefix}_strip${anim.totalFrames}.png`
-          );
-        }
-      }
-    }
-
-    // 4. Preload all Composites (village NPCs & characters)
-    const compositeSheets = [
-      'blacksmith_spikeyhair_hammering_strip23.png',
-      'builder_mophair_axe_strip10.png',
-      'child_bowlhair_jump_strip9.png',
-      'farmer_curlyhair_watering_strip5.png',
-      'fisher_bowlhair_reeling_strip13.png',
-      'guide_longhair_attack_strip10.png',
-      'merchant_longhair_waiting_strip9.png',
-      'villager_shorthair_walk_strip8.png',
-      'player_bowlhair_idle_strip9.png',
-      'player_curlyhair_idle_strip9.png',
-      'player_longhair_idle_strip9.png',
-      'player_mophair_idle_strip9.png',
-      'player_shorthair_idle_strip9.png',
-      'player_spikeyhair_idle_strip9.png',
-    ];
-    for (const c of compositeSheets) {
-      this.preloadImage(
-        `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Composites/${c}`
-      );
-    }
-
-    // 5. Preload Goblin animations
-    const goblinStrips = [
-      'spr_walk_strip8.png',
-      'spr_run_strip8.png',
-      'spr_idle_strip9.png',
-      'spr_attack_strip10.png',
-      'spr_axe_strip10.png',
-      'spr_mining_strip10.png',
-      'spr_dig_strip13.png',
-      'spr_hammering_strip23.png',
-      'spr_watering_strip5.png',
-      'spr_carry_strip8.png',
-      'spr_swimming_strip12.png',
-      'spr_jump_strip9.png',
-      'spr_roll_strip10.png',
-      'spr_waiting_strip9.png',
-      'spr_hurt_strip8.png',
-      'spr_death_strip13.png',
-    ];
-    for (const s of goblinStrips) {
-      this.preloadImage(
-        `/assets/characters/goblin/${s}`
-      );
-    }
-
-    // 6. Preload Skeleton animations
-    const skeletonStrips = [
-      'skeleton_idle_strip6.png',
-      'skeleton_walk_strip8.png',
-      'skeleton_attack_strip7.png',
-      'skeleton_hurt_strip7.png',
-      'skeleton_death_strip10.png',
-      'skeleton_jump_strip10.png',
-    ];
-    for (const s of skeletonStrips) {
-      this.preloadImage(
-        `/assets/characters/skeleton/${s}`
-      );
-    }
+    this.masterTilesheetImg = getMasterTilesheetImage();
   }
 
   public preloadImage(src: string): void {
-    if (this.imageCache.has(src)) return;
-    const img = new Image();
-    img.src = src;
-    img.onload = () => this.loadedImages.add(src);
-    this.imageCache.set(src, img);
+    // Assets are pre-baked into the master tilesheet
   }
 
   public getImage(src: string): HTMLImageElement | null {
-    const img = this.imageCache.get(src);
-    if (img && img.complete && img.naturalWidth > 0) {
-      return img;
+    if (this.masterTilesheetImg && this.masterTilesheetImg.complete && this.masterTilesheetImg.naturalWidth > 0) {
+      return this.masterTilesheetImg;
     }
-    if (!img) {
-      this.preloadImage(src);
-    }
-    return null;
+    return this.masterTilesheetImg || null;
   }
 
   /**
@@ -231,7 +135,14 @@ export class LifeformRenderer {
 
     // Check if entity is human character (Player or NPC) with specialized animation state
     const isHuman = entity.type === 'PLAYER' || entity.type === 'NPC' || entity.species === 'player' || entity.species === 'villager';
-    const actionKey = forcedAction || entity.anim?.action || (entity.behaviorState === 'DEAD' ? 'DEATH' : 'WALK');
+    const actionKey = forcedAction || entity.anim?.action || (
+      entity.behaviorState === 'DEAD' ? 'DEATH' :
+      entity.behaviorState === 'WATERING' ? 'WATERING' :
+      entity.behaviorState === 'DIG' ? 'DIG' :
+      entity.behaviorState === 'ATTACK' ? 'ATTACK' :
+      entity.behaviorState === 'WALK' ? 'WALK' :
+      'IDLE'
+    );
     const animDef = isHuman ? HUMAN_ANIMATIONS[actionKey] || HUMAN_ANIMATIONS['WALK'] : null;
 
     let sheetPath = config.spriteAsset.sheetPath;
@@ -265,7 +176,7 @@ export class LifeformRenderer {
     const isWorking = entity.behaviorState === 'WORKING';
 
     if (entity.compositeSheet && isWorking) {
-      const compImg = this.getImage(entity.compositeSheet);
+      const compRect = getAtlasRect(entity.compositeSheet);
       const totalF = entity.compositeFrames || 8;
       const currentFrame = entity.anim?.currentFrame ?? Math.floor(Date.now() / 110);
       const fIndex = currentFrame % totalF;
@@ -280,11 +191,11 @@ export class LifeformRenderer {
       const destX = -48 * humanScale;
       const destY = -40 * humanScale;
 
-      if (compImg) {
+      if (this.masterTilesheetImg && compRect) {
         ctx.drawImage(
-          compImg,
-          frameX,
-          frameY,
+          this.masterTilesheetImg,
+          compRect.x + frameX,
+          compRect.y + frameY,
           frameW,
           frameH,
           destX,
@@ -308,11 +219,12 @@ export class LifeformRenderer {
       const destY = -40 * humanScale;
 
       // 1. Draw Base Body
-      if (img) {
+      const baseRect = getAtlasRect(sheetPath);
+      if (this.masterTilesheetImg && baseRect) {
         ctx.drawImage(
-          img,
-          frameX,
-          frameY,
+          this.masterTilesheetImg,
+          baseRect.x + frameX,
+          baseRect.y + frameY,
           frameW,
           frameH,
           destX,
@@ -331,15 +243,14 @@ export class LifeformRenderer {
       if (entity.hairstyle) {
         let hairPath = `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/WALKING/${entity.hairstyle}_walk_strip8.png`;
         const tryHairPath = `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${animDef.folder}/${entity.hairstyle}_${animDef.prefix}_strip${animDef.totalFrames}.png`;
-        const testImg = this.getImage(tryHairPath);
-        if (testImg) hairPath = tryHairPath;
+        if (getAtlasRect(tryHairPath)) hairPath = tryHairPath;
 
-        const hairImg = this.getImage(hairPath);
-        if (hairImg) {
+        const hairRect = getAtlasRect(hairPath);
+        if (this.masterTilesheetImg && hairRect) {
           ctx.drawImage(
-            hairImg,
-            frameX,
-            frameY,
+            this.masterTilesheetImg,
+            hairRect.x + frameX,
+            hairRect.y + frameY,
             frameW,
             frameH,
             destX,
@@ -356,16 +267,16 @@ export class LifeformRenderer {
         'CASTING', 'REELING', 'CAUGHT', 'DOING', 'CARRY', 'ROLL',
         'SWIMMING', 'IDLE', 'WALK', 'WALKING', 'RUN', 'JUMP', 'HURT', 'DEATH'
       ]);
-      const shouldDrawTool = entity.anim?.showTool ?? (entity.anim?.hasTool && toolActionSet.has(actionKey));
+      const shouldDrawTool = entity.anim?.showTool ?? (entity.anim?.hasTool || actionKey === 'WATERING' || actionKey === 'DIG' || actionKey === 'AXE' || actionKey === 'MINING');
 
       if (shouldDrawTool) {
         const toolPath = `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${animDef.folder}/tools_${animDef.prefix}_strip${animDef.totalFrames}.png`;
-        const toolImg = this.getImage(toolPath);
-        if (toolImg) {
+        const toolRect = getAtlasRect(toolPath);
+        if (this.masterTilesheetImg && toolRect) {
           ctx.drawImage(
-            toolImg,
-            frameX,
-            frameY,
+            this.masterTilesheetImg,
+            toolRect.x + frameX,
+            toolRect.y + frameY,
             frameW,
             frameH,
             destX,
@@ -375,33 +286,36 @@ export class LifeformRenderer {
           );
         }
       }
-    } else if (img) {
-      const frameW = config.spriteAsset.frameWidth;
-      const frameH = config.spriteAsset.frameHeight;
-      const strideX = config.spriteAsset.strideX || frameW;
-      const sourceCropX = config.spriteAsset.sourceCropX || 0;
-      const sourceCropY = config.spriteAsset.sourceCropY || 0;
-
-      const currentFrame = entity.anim?.currentFrame ?? 0;
-      const frameX = (currentFrame % totalFrames) * strideX + sourceCropX;
-      const frameY = sourceCropY;
-
-      ctx.drawImage(
-        img,
-        frameX,
-        frameY,
-        frameW,
-        frameH,
-        -drawW / 2,
-        -drawH + originYOffset,
-        drawW,
-        drawH
-      );
     } else {
-      ctx.fillStyle = entity.type === 'PLAYER' ? '#60a5fa' : entity.type === 'NPC' ? '#f59e0b' : '#34d399';
-      ctx.beginPath();
-      ctx.arc(0, -drawH / 2, drawW / 2.5, 0, Math.PI * 2);
-      ctx.fill();
+      const animRect = getAtlasRect(sheetPath);
+      if (this.masterTilesheetImg && animRect) {
+        const frameW = config.spriteAsset.frameWidth;
+        const frameH = config.spriteAsset.frameHeight;
+        const strideX = config.spriteAsset.strideX || frameW;
+        const sourceCropX = config.spriteAsset.sourceCropX || 0;
+        const sourceCropY = config.spriteAsset.sourceCropY || 0;
+
+        const currentFrame = entity.anim?.currentFrame ?? 0;
+        const frameX = (currentFrame % totalFrames) * strideX + sourceCropX;
+        const frameY = sourceCropY;
+
+        ctx.drawImage(
+          this.masterTilesheetImg,
+          animRect.x + frameX,
+          animRect.y + frameY,
+          frameW,
+          frameH,
+          -drawW / 2,
+          -drawH + originYOffset,
+          drawW,
+          drawH
+        );
+      } else {
+        ctx.fillStyle = entity.type === 'PLAYER' ? '#60a5fa' : entity.type === 'NPC' ? '#f59e0b' : '#34d399';
+        ctx.beginPath();
+        ctx.arc(0, -drawH / 2, drawW / 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
@@ -456,7 +370,7 @@ export class LifeformRenderer {
       }
 
       const path = `/assets/characters/skeleton/${stripName}`;
-      const img = this.getImage(path);
+      const skelRect = getAtlasRect(path);
 
       const monsterScale = 1.7 * zoomScale;
       const destW = 96 * monsterScale;
@@ -471,10 +385,10 @@ export class LifeformRenderer {
         ctx.scale(-1, 1);
       }
 
-      if (img) {
+      if (this.masterTilesheetImg && skelRect) {
         const frameIdx = Math.floor(Date.now() / frameDuration) % totalFrames;
-        const frameX = frameIdx * 96;
-        const frameY = 0;
+        const frameX = skelRect.x + frameIdx * 96;
+        const frameY = skelRect.y;
         const frameW = 96;
         const frameH = 64;
 
@@ -482,7 +396,7 @@ export class LifeformRenderer {
           ctx.filter = 'brightness(2.2) drop-shadow(0 0 4px #ef4444)';
         }
 
-        ctx.drawImage(img, frameX, frameY, frameW, frameH, destX, destY, destW, destH);
+        ctx.drawImage(this.masterTilesheetImg, frameX, frameY, frameW, frameH, destX, destY, destW, destH);
       } else {
         ctx.font = `${20 * zoomScale}px sans-serif`;
         ctx.textAlign = 'center';
@@ -537,7 +451,7 @@ export class LifeformRenderer {
       }
 
       const path = `/assets/characters/goblin/${stripName}`;
-      const img = this.getImage(path);
+      const gobRect = getAtlasRect(path);
 
       const monsterScale = 1.7 * zoomScale;
       const destW = 96 * monsterScale;
@@ -552,12 +466,12 @@ export class LifeformRenderer {
         ctx.scale(-1, 1);
       }
 
-      if (img) {
+      if (this.masterTilesheetImg && gobRect) {
         const frameIdx = Math.floor(Date.now() / frameDuration) % totalFrames;
         const col = frameIdx % cols;
         const row = Math.floor(frameIdx / cols);
-        const frameX = col * 96;
-        const frameY = row * 64;
+        const frameX = gobRect.x + col * 96;
+        const frameY = gobRect.y + row * 64;
         const frameW = 96;
         const frameH = 64;
 
@@ -565,7 +479,7 @@ export class LifeformRenderer {
           ctx.filter = 'brightness(2.2) drop-shadow(0 0 4px #ef4444)';
         }
 
-        ctx.drawImage(img, frameX, frameY, frameW, frameH, destX, destY, destW, destH);
+        ctx.drawImage(this.masterTilesheetImg, frameX, frameY, frameW, frameH, destX, destY, destW, destH);
       } else {
         ctx.font = `${20 * zoomScale}px sans-serif`;
         ctx.textAlign = 'center';

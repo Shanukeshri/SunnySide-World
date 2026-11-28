@@ -23,7 +23,7 @@ import { DetailedHouseRenderer } from "../generation/DetailedHouseRenderer";
 const TILESET_PATH =
   "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Tileset/spr_tileset_sunnysideworld_16px.png";
 const HOUSES_PATH = "/houses.png";
-const SOIL_PATH = "/tilled_soil.png";
+const SOIL_PATH = "/assets/crops/soil_04.png";
 const TREES_AND_BUSHES_PATH = "/trees_and_bushes.png";
 const ROCK_PATH =
   "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png";
@@ -86,6 +86,8 @@ export const TILE_CROPS: Record<string, CropRect> = {
   path_center: { x: 16, y: 112, w: 16, h: 16 },
   path_tile_01: { x: 16, y: 112, w: 16, h: 16 },
   dirt_tile_01: { x: 16, y: 112, w: 16, h: 16 },
+  soil_04: { x: 3087, y: 3220, w: 16, h: 12 },
+  carrot_04: { x: 2841, y: 3220, w: 10, h: 13 },
   sand_tile_01: { x: 80, y: 16, w: 16, h: 16 }, // tid 69: Pure sand
   sand_foam_h: { x: 320, y: 80, w: 16, h: 16 }, // tid 340: Sand shoreline wave foam
   sand_foam_c1: { x: 304, y: 80, w: 16, h: 16 }, // tid 339: Sand corner foam 1
@@ -176,15 +178,15 @@ export const TILE_CROPS: Record<string, CropRect> = {
 };
 
 const TREE_BUSH_CROPS: Record<string, CropRect> = {
-  tree_01: { x: 10, y: 10, w: 50, h: 57 },
-  tree_02: { x: 73, y: 10, w: 48, h: 57 },
-  tree_03: { x: 131, y: 11, w: 51, h: 56 },
-  tree_04: { x: 10, y: 75, w: 49, h: 52 },
-  tree_05: { x: 73, y: 75, w: 49, h: 52 },
-  bush_01: { x: 133, y: 84, w: 46, h: 42 },
-  bush_02: { x: 12, y: 139, w: 46, h: 42 },
-  bush_03: { x: 72, y: 138, w: 48, h: 44 },
-  bush_04: { x: 133, y: 135, w: 48, h: 46 },
+  tree_01: { x: 10, y: 10, w: 50, h: 57 }, // Lush green oak tree
+  tree_02: { x: 73, y: 10, w: 48, h: 57 }, // Tall slender birch/cypress tree
+  tree_03: { x: 131, y: 11, w: 51, h: 56 }, // Broad dense canopy chestnut tree
+  tree_04: { x: 10, y: 75, w: 49, h: 52 }, // Orchard apple tree with bright red apples
+  tree_05: { x: 73, y: 75, w: 49, h: 52 }, // Golden autumn willow tree
+  bush_01: { x: 133, y: 84, w: 46, h: 42 }, // Wild flowering bush with pink blossoms
+  bush_02: { x: 12, y: 139, w: 47, h: 44 }, // Ripe red berry bush
+  bush_03: { x: 72, y: 138, w: 48, h: 44 }, // Dense green foliage shrub
+  bush_04: { x: 133, y: 135, w: 48, h: 47 }, // Bramble red berry hedge
 };
 
 // Standalone house crops from houses.png
@@ -421,13 +423,15 @@ function getCropPath(cropId: string): string | null {
   if (cropId.match(/_[0-9]{2}$/)) {
     return `/assets/crops/${cropId.replace("crop_", "")}.png`;
   }
-  return `/assets/crops/${cropId}_05.png`;
+  return `/assets/crops/${cropId}_04.png`;
 }
 
 export class SurvivalRenderer {
   private tilesetImg: HTMLImageElement | null = null;
   private housesImg: HTMLImageElement | null = null;
   private treeBushImg: HTMLImageElement | null = null;
+  private decoTree1Img: HTMLImageElement | null = null;
+  private decoTree2Img: HTMLImageElement | null = null;
   private rockImg: HTMLImageElement | null = null;
   private wheatImg: HTMLImageElement | null = null;
   private soilImg: HTMLImageElement | null = null;
@@ -447,6 +451,24 @@ export class SurvivalRenderer {
   public cameraX = 22;
   public cameraY = 18;
 
+  // Offscreen terrain chunk cache for locked 60 FPS performance
+  private terrainChunkCache = new Map<string, { canvas: HTMLCanvasElement; lastUsed: number }>();
+
+  public clearTerrainCache() {
+    this.terrainChunkCache.clear();
+  }
+
+  public invalidateTerrainAt(tx: number, ty: number) {
+    const CHUNK_SIZE = 16;
+    const cx = Math.floor(tx / CHUNK_SIZE);
+    const cy = Math.floor(ty / CHUNK_SIZE);
+    this.terrainChunkCache.delete(`${cx},${cy}`);
+    if (tx % CHUNK_SIZE === 0) this.terrainChunkCache.delete(`${cx - 1},${cy}`);
+    if (tx % CHUNK_SIZE === CHUNK_SIZE - 1) this.terrainChunkCache.delete(`${cx + 1},${cy}`);
+    if (ty % CHUNK_SIZE === 0) this.terrainChunkCache.delete(`${cx},${cy - 1}`);
+    if (ty % CHUNK_SIZE === CHUNK_SIZE - 1) this.terrainChunkCache.delete(`${cx},${cy + 1}`);
+  }
+
   public snapCameraTo(x: number, y: number) {
     this.cameraX = x;
     this.cameraY = y;
@@ -459,8 +481,15 @@ export class SurvivalRenderer {
 
   private loadImages() {
     this.tilesetImg = this.loadImage(TILESET_PATH);
+    if (this.tilesetImg) {
+      this.tilesetImg.addEventListener("load", () => {
+        this.clearTerrainCache();
+      });
+    }
     this.housesImg = this.loadImage(HOUSES_PATH);
     this.treeBushImg = this.loadImage(TREES_AND_BUSHES_PATH);
+    this.decoTree1Img = this.loadImage("/assets/plants/spr_deco_tree_01_strip4.png");
+    this.decoTree2Img = this.loadImage("/assets/plants/spr_deco_tree_02_strip4.png");
     this.rockImg = this.loadImage(ROCK_PATH);
     this.wheatImg = this.loadImage(WHEAT_PATH);
     this.soilImg = this.loadImage(SOIL_PATH);
@@ -519,6 +548,433 @@ export class SurvivalRenderer {
     return img;
   }
 
+  private renderTerrainChunk(
+    ctx: CanvasRenderingContext2D,
+    engine: SurvivalEngine,
+    chunkX: number,
+    chunkY: number,
+    chunkSize: number,
+  ) {
+    if (!this.tilesetImg || !this.tilesetImg.complete) return;
+    const startX = chunkX * chunkSize;
+    const startY = chunkY * chunkSize;
+    const tileSize = this.baseTileSize; // 16
+
+    for (let ty = startY; ty < startY + chunkSize; ty++) {
+      for (let tx = startX; tx < startX + chunkSize; tx++) {
+        const destX = (tx - startX) * tileSize;
+        const destY = (ty - startY) * tileSize;
+        const tileW = tileSize;
+        const tileH = tileSize;
+
+        const tile = engine.worldManager.getTile(tx, ty);
+
+        // 1. Organic Procedural Base Grass Scatter (eliminates grid monotony)
+        const grassVariantKey = engine.worldManager.getGrassScatterVariant(tx, ty);
+        const grassCrop = TILE_CROPS[grassVariantKey] || TILE_CROPS["grass_textured_01"];
+        ctx.drawImage(
+          this.tilesetImg,
+          grassCrop.x,
+          grassCrop.y,
+          grassCrop.w,
+          grassCrop.h,
+          destX,
+          destY,
+          tileW,
+          tileH,
+        );
+
+        // 2. Pure Calm Cyan Water & River/Pond Autotiling with Wave Foam Overlay
+        if (tile.isWater && !tile.isBridge && !tile.terrain.startsWith("bridge_")) {
+          const shore = engine.worldManager.getWaterShoreBitmask(tx, ty);
+          const n = shore.hasWaterN;
+          const e = shore.hasWaterE;
+          const s = shore.hasWaterS;
+          const w = shore.hasWaterW;
+
+          // Base calm cyan water tile
+          let waterCrop = TILE_CROPS["water_tile_01"];
+          const rippleHash = Math.abs(Math.sin(tx * 31.17 + ty * 97.53) * 43758.5453);
+          if (rippleHash > 0.88) {
+            waterCrop = TILE_CROPS["water_depth_01"];
+          } else if (rippleHash > 0.76) {
+            waterCrop = TILE_CROPS["water_depth_02"];
+          }
+
+          ctx.drawImage(
+            this.tilesetImg,
+            waterCrop.x,
+            waterCrop.y,
+            waterCrop.w,
+            waterCrop.h,
+            destX,
+            destY,
+            tileW,
+            tileH,
+          );
+
+          // Shoreline autotiling overlay directly on the water tile (Pixel-perfect Sunnyside autotiling)
+          if (shore.isShore) {
+            const nwTile = engine.worldManager.getTile(tx - 1, ty - 1);
+            const neTile = engine.worldManager.getTile(tx + 1, ty - 1);
+            const swTile = engine.worldManager.getTile(tx - 1, ty + 1);
+            const seTile = engine.worldManager.getTile(tx + 1, ty + 1);
+
+            // 1. Outer corners (where two adjacent cardinal directions are land)
+            const isCornerNW = !n && !w && (s || e);
+            const isCornerNE = !n && !e && (s || w);
+            const isCornerSW = !s && !w && (n || e);
+            const isCornerSE = !s && !e && (n || w);
+
+            if (isCornerNW) {
+              const c = TILE_CROPS["coast_corner_nw"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else if (isCornerNE) {
+              const c = TILE_CROPS["coast_corner_ne"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else if (isCornerSW) {
+              const c = TILE_CROPS["coast_corner_sw"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else if (isCornerSE) {
+              const c = TILE_CROPS["coast_corner_se"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else {
+              // Straight edges:
+              if (!n) {
+                const c = TILE_CROPS["coast_sand_n"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (!s) {
+                const c = TILE_CROPS["coast_sand_s"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (!w) {
+                const c = TILE_CROPS["coast_sand_w"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (!e) {
+                const c = TILE_CROPS["coast_sand_e"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+            }
+
+            // 2. Inner diagonal corner wave foam (cardinal sides are water, but diagonal neighbor is land):
+            const isLand = (t: any) => !t || (!t.isWater && !t.isBridge && !t.terrain?.startsWith("bridge_"));
+            if (n && w && isLand(nwTile)) {
+              const c = TILE_CROPS["coast_inner_nw"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            }
+            if (n && e && isLand(neTile)) {
+              const c = TILE_CROPS["coast_inner_ne"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            }
+            if (s && w && isLand(swTile)) {
+              const c = TILE_CROPS["coast_inner_sw"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            }
+            if (s && e && isLand(seTile)) {
+              const c = TILE_CROPS["coast_inner_se"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            }
+          }
+        }
+        // 2.5 Multi-Layer 3D Wooden Bridges & Platforms directly over water
+        else if (tile.isBridge || tile.terrain.startsWith("bridge_")) {
+          // 1. Water underneath
+          let waterCrop = TILE_CROPS["water_tile_01"];
+          const rippleHash = Math.abs(Math.sin(tx * 31.17 + ty * 97.53) * 43758.5453);
+          if (rippleHash > 0.88) {
+            waterCrop = TILE_CROPS["water_depth_01"];
+          } else if (rippleHash > 0.76) {
+            waterCrop = TILE_CROPS["water_depth_02"];
+          }
+          ctx.drawImage(
+            this.tilesetImg,
+            waterCrop.x,
+            waterCrop.y,
+            waterCrop.w,
+            waterCrop.h,
+            destX,
+            destY,
+            tileW,
+            tileH,
+          );
+
+          const isB = (t: any) => t && (t.isBridge || t.terrain?.startsWith("bridge_"));
+          const northTile = engine.worldManager.getTile(tx, ty - 1);
+          const southTile = engine.worldManager.getTile(tx, ty + 1);
+          const westTile = engine.worldManager.getTile(tx - 1, ty);
+          const eastTile = engine.worldManager.getTile(tx + 1, ty);
+
+          const hasBN = isB(northTile);
+          const hasBS = isB(southTile);
+          const hasBW = isB(westTile);
+          const hasBE = isB(eastTile);
+
+          // 2. Soft Drop Shadows on water directly under and extending onto adjacent water
+          ctx.fillStyle = "rgba(3, 14, 26, 0.42)";
+          ctx.fillRect(destX, destY, tileW, tileH);
+          if (!hasBE) {
+            ctx.fillRect(destX + tileW, destY + 1, 2, tileH + 1);
+          }
+          if (!hasBS) {
+            ctx.fillRect(destX + 1, destY + tileH - 1, tileW + 1, 2);
+          }
+          if (!hasBE && !hasBS) {
+            ctx.fillRect(destX + tileW, destY + tileH, 2, 2);
+          }
+
+          // 3. Elevated Wooden Plank Deck
+          const deckOffsetY = -1;
+          const isHorizontalSpan = (hasBW || hasBE) && !hasBN && !hasBS;
+          const bridgeCrop = isHorizontalSpan
+            ? TILE_CROPS["bridge_wood_v"]
+            : TILE_CROPS["bridge_wood_h"];
+
+          if (bridgeCrop) {
+            ctx.drawImage(
+              this.tilesetImg,
+              bridgeCrop.x,
+              bridgeCrop.y,
+              bridgeCrop.w,
+              bridgeCrop.h,
+              destX,
+              destY + deckOffsetY,
+              tileW,
+              tileH,
+            );
+          }
+
+          // 4. 3D Front Timber Fascia Rim along south edge
+          if (!hasBS) {
+            const fy = destY + tileH + deckOffsetY;
+            ctx.fillStyle = "#451a03";
+            ctx.fillRect(destX, fy, tileW, 2);
+            ctx.fillStyle = "#b45309";
+            ctx.fillRect(destX, fy, tileW, 1);
+          }
+
+          // 5. Timber curb rails along exposed edges
+          if (!hasBW) {
+            ctx.fillStyle = "#78350f";
+            ctx.fillRect(destX, destY + deckOffsetY, 1, tileH);
+          }
+          if (!hasBE) {
+            ctx.fillStyle = "#78350f";
+            ctx.fillRect(destX + tileW - 1, destY + deckOffsetY, 1, tileH);
+          }
+          if (!hasBN) {
+            ctx.fillStyle = "#78350f";
+            ctx.fillRect(destX, destY + deckOffsetY, tileW, 1);
+          }
+
+          // 6. Wooden Stilts / Pilings dipping into water
+          const stiltW = Math.max(2, Math.round(tileW * 0.18));
+          const stiltH = Math.max(5, Math.round(tileH * 0.42));
+
+          const drawStilt = (px: number, py: number) => {
+            ctx.fillStyle = "rgba(2, 10, 20, 0.55)";
+            ctx.fillRect(px + 1, py + 1, stiltW + 1, stiltH + 1);
+            ctx.fillStyle = "#2d1204";
+            ctx.fillRect(px, py, stiltW, stiltH);
+            ctx.fillStyle = "#78350f";
+            ctx.fillRect(px + 1, py, Math.max(1, stiltW - 1), stiltH);
+          };
+
+          if (!hasBS) {
+            if (!hasBW) drawStilt(destX + 1, destY + tileH - 1);
+            if (!hasBE) drawStilt(destX + tileW - stiltW - 1, destY + tileH - 1);
+            if (hasBW && hasBE) drawStilt(destX + Math.round(tileW * 0.5 - stiltW / 2), destY + tileH - 1);
+          }
+        }
+        // 3. Connected Dirt Pathways & Cobblestone Highways
+        else if (
+          tile.isRoad ||
+          tile.terrain.startsWith("path_") ||
+          tile.terrain.startsWith("dirt_") ||
+          tile.terrain.startsWith("stone_cobble")
+        ) {
+          const roadInfo = engine.worldManager.getRoadNeighbors(tx, ty);
+          const roadMask = roadInfo.bitmask;
+
+          if (tile.terrain.startsWith("stone_cobble")) {
+            let cobbleCrop = TILE_CROPS["cobble_c"];
+            if (roadMask === 3) cobbleCrop = TILE_CROPS["cobble_tr"];
+            else if (roadMask === 6) cobbleCrop = TILE_CROPS["cobble_br"];
+            else if (roadMask === 12) cobbleCrop = TILE_CROPS["cobble_bl"];
+            else if (roadMask === 9) cobbleCrop = TILE_CROPS["cobble_tl"];
+            else cobbleCrop = TILE_CROPS["cobble_c"];
+
+            ctx.drawImage(
+              this.tilesetImg,
+              cobbleCrop.x,
+              cobbleCrop.y,
+              cobbleCrop.w,
+              cobbleCrop.h,
+              destX,
+              destY,
+              tileW,
+              tileH,
+            );
+          } else {
+            const hash = Math.abs(Math.sin(tx * 31.17 + ty * 97.53) * 43758.5453);
+            let dirtCrop = TILE_CROPS["path_center"];
+            const v = Math.floor(hash * 10);
+            if (v === 1) dirtCrop = TILE_CROPS["path_pebble_01"];
+            else if (v === 2) dirtCrop = TILE_CROPS["path_pebble_02"];
+            else if (v === 3) dirtCrop = TILE_CROPS["path_pebble_03"];
+            else if (v === 4) dirtCrop = TILE_CROPS["path_pebble_04"];
+            else if (v === 5) dirtCrop = TILE_CROPS["path_pebble_05"];
+
+            const n = roadInfo.n;
+            const s = roadInfo.s;
+            const w = roadInfo.w;
+            const e = roadInfo.e;
+            const ne = roadInfo.ne;
+            const nw = roadInfo.nw;
+            const se = roadInfo.se;
+            const sw = roadInfo.sw;
+
+            const is_corner_tl = !n && !w && (s || sw) && (e || ne);
+            const is_corner_tr = !n && !e && (s || se) && (w || nw);
+            const is_corner_bl = !s && !w && (n || nw) && (e || se);
+            const is_corner_br = !s && !e && (n || ne) && (w || sw);
+
+            if (is_corner_tl) {
+              const c = TILE_CROPS["path_corner_tl"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else if (is_corner_tr) {
+              const c = TILE_CROPS["path_corner_tr"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else if (is_corner_bl) {
+              const c = TILE_CROPS["path_corner_bl"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else if (is_corner_br) {
+              const c = TILE_CROPS["path_corner_br"];
+              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+            } else {
+              ctx.drawImage(
+                this.tilesetImg,
+                dirtCrop.x,
+                dirtCrop.y,
+                dirtCrop.w,
+                dirtCrop.h,
+                destX,
+                destY,
+                tileW,
+                tileH,
+              );
+
+              if (!n) {
+                const c = TILE_CROPS["path_top"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (!s) {
+                const c = TILE_CROPS["path_bottom"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (!w) {
+                const c = TILE_CROPS["path_left"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (!e) {
+                const c = TILE_CROPS["path_right"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+
+              if (n && e && !roadInfo.ne) {
+                const c = TILE_CROPS["path_notch_ne"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (n && w && !roadInfo.nw) {
+                const c = TILE_CROPS["path_notch_nw"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (s && e && !roadInfo.se) {
+                const c = TILE_CROPS["path_notch_se"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+              if (s && w && !roadInfo.sw) {
+                const c = TILE_CROPS["path_notch_sw"];
+                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+              }
+            }
+          }
+        }
+        // 4. Sand Shorelines & Beaches with Seamless Grass Fringe Autotiling
+        else if (tile.terrain === "sand_tile_01") {
+          const crop = TILE_CROPS["sand_tile_01"];
+          ctx.drawImage(
+            this.tilesetImg,
+            crop.x,
+            crop.y,
+            crop.w,
+            crop.h,
+            destX,
+            destY,
+            tileW,
+            tileH,
+          );
+
+          const nTile = engine.worldManager.getTile(tx, ty - 1);
+          const sTile = engine.worldManager.getTile(tx, ty + 1);
+          const wTile = engine.worldManager.getTile(tx - 1, ty);
+          const eTile = engine.worldManager.getTile(tx + 1, ty);
+
+          const isGrass = (t: any) => t && !t.isWater && t.terrain !== "sand_tile_01";
+
+          if (isGrass(nTile)) {
+            const c = TILE_CROPS["path_top"];
+            ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+          }
+          if (isGrass(sTile)) {
+            const c = TILE_CROPS["path_bottom"];
+            ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+          }
+          if (isGrass(wTile)) {
+            const c = TILE_CROPS["path_left"];
+            ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+          }
+          if (isGrass(eTile)) {
+            const c = TILE_CROPS["path_right"];
+            ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, destX, destY, tileW, tileH);
+          }
+        }
+        // 5. Land Grassland bordering Water (Seamless River & Pond Banks)
+        else {
+          const shore = engine.worldManager.getWaterShoreBitmask(tx, ty);
+          if (shore.isShore) {
+            if (shore.hasWaterS && shore.hasWaterE) {
+              const bc = TILE_CROPS["water_corner_nw"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterS && shore.hasWaterW) {
+              const bc = TILE_CROPS["water_corner_ne"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterN && shore.hasWaterE) {
+              const bc = TILE_CROPS["water_corner_sw"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterN && shore.hasWaterW) {
+              const bc = TILE_CROPS["water_corner_se"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterS) {
+              const bc = TILE_CROPS["water_bank_n"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterN) {
+              const bc = TILE_CROPS["water_bank_s"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterE) {
+              const bc = TILE_CROPS["water_bank_w"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            } else if (shore.hasWaterW) {
+              const bc = TILE_CROPS["water_bank_e"];
+              ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, destX, destY, tileW, tileH);
+            }
+          }
+        }
+      }
+    }
+  }
+
   /**
    * Main render call invoked every animation frame (60 FPS).
    *
@@ -543,9 +999,17 @@ export class SurvivalRenderer {
       const pred = (engine as any).networkPrediction;
       const targetCamX = pred ? pred.predictedX : engine.player.x;
       const targetCamY = pred ? pred.predictedY : engine.player.y;
-      const smoothing = 1 - Math.exp(-1 * dt);
-      this.cameraX += (targetCamX - this.cameraX) * smoothing;
-      this.cameraY += (targetCamY - this.cameraY) * smoothing;
+      const dist = Math.hypot(targetCamX - this.cameraX, targetCamY - this.cameraY);
+      if (dist > 6) {
+        this.cameraX = targetCamX;
+        this.cameraY = targetCamY;
+      } else {
+        const smoothing = 1 - Math.exp(-16 * dt);
+        this.cameraX += (targetCamX - this.cameraX) * smoothing;
+        this.cameraY += (targetCamY - this.cameraY) * smoothing;
+        if (Math.abs(targetCamX - this.cameraX) < 0.001) this.cameraX = targetCamX;
+        if (Math.abs(targetCamY - this.cameraY) < 0.001) this.cameraY = targetCamY;
+      }
     }
 
     const cellSize = this.baseTileSize * this.zoom;
@@ -572,468 +1036,49 @@ export class SurvivalRenderer {
     const minTileY = Math.floor(this.cameraY - visibleTilesY / 2);
     const maxTileY = Math.ceil(this.cameraY + visibleTilesY / 2);
 
-    // ── LAYER 1: GROUND TERRAIN TILES (Seamless Autotiling & Organic Scatter) ──
+    // ── LAYER 1: GROUND TERRAIN TILES (Chunk-Cached Autotiling & Organic Scatter) ──
     if (this.tilesetImg && this.tilesetImg.complete) {
-      for (let ty = minTileY; ty <= maxTileY; ty++) {
-        for (let tx = minTileX; tx <= maxTileX; tx++) {
-          const screen = worldToScreen(tx, ty);
-          const screenNext = worldToScreen(tx + 1, ty + 1);
-          // +1px overlap guarantees zero pixel gap lines between adjacent tiles during movement
-          const tileW = screenNext.sx - screen.sx + 1;
-          const tileH = screenNext.sy - screen.sy + 1;
+      const CHUNK_SIZE = 16;
+      const minChunkX = Math.floor(minTileX / CHUNK_SIZE);
+      const maxChunkX = Math.floor(maxTileX / CHUNK_SIZE);
+      const minChunkY = Math.floor(minTileY / CHUNK_SIZE);
+      const maxChunkY = Math.floor(maxTileY / CHUNK_SIZE);
+      const now = performance.now();
 
-          const tile = engine.worldManager.getTile(tx, ty);
-
-          // 1. Organic Procedural Base Grass Scatter (eliminates grid monotony)
-          const grassVariantKey = engine.worldManager.getGrassScatterVariant(tx, ty);
-          const grassCrop = TILE_CROPS[grassVariantKey] || TILE_CROPS["grass_textured_01"];
-          ctx.drawImage(
-            this.tilesetImg,
-            grassCrop.x,
-            grassCrop.y,
-            grassCrop.w,
-            grassCrop.h,
-            screen.sx,
-            screen.sy,
-            tileW,
-            tileH,
-          );
-
-          // 2. Pure Calm Cyan Water & River/Pond Autotiling with Wave Foam Overlay
-          if (tile.isWater && !tile.isBridge && !tile.terrain.startsWith("bridge_")) {
-            const shore = engine.worldManager.getWaterShoreBitmask(tx, ty);
-            const n = shore.hasWaterN;
-            const e = shore.hasWaterE;
-            const s = shore.hasWaterS;
-            const w = shore.hasWaterW;
-
-            // Base calm cyan water tile
-            let waterCrop = TILE_CROPS["water_tile_01"];
-            const rippleHash = Math.abs(Math.sin(tx * 31.17 + ty * 97.53) * 43758.5453);
-            if (rippleHash > 0.88) {
-              waterCrop = TILE_CROPS["water_depth_01"];
-            } else if (rippleHash > 0.76) {
-              waterCrop = TILE_CROPS["water_depth_02"];
+      for (let cy = minChunkY; cy <= maxChunkY; cy++) {
+        for (let cx = minChunkX; cx <= maxChunkX; cx++) {
+          const chunkKey = `${cx},${cy}`;
+          let chunk = this.terrainChunkCache.get(chunkKey);
+          if (!chunk) {
+            const canvas = document.createElement("canvas");
+            canvas.width = CHUNK_SIZE * this.baseTileSize;
+            canvas.height = CHUNK_SIZE * this.baseTileSize;
+            const cCtx = canvas.getContext("2d");
+            if (cCtx) {
+              cCtx.imageSmoothingEnabled = false;
+              this.renderTerrainChunk(cCtx, engine, cx, cy, CHUNK_SIZE);
             }
-
-            ctx.drawImage(
-              this.tilesetImg,
-              waterCrop.x,
-              waterCrop.y,
-              waterCrop.w,
-              waterCrop.h,
-              screen.sx,
-              screen.sy,
-              tileW,
-              tileH,
-            );
-
-            // Shoreline autotiling overlay directly on the water tile (Pixel-perfect Sunnyside autotiling)
-            if (shore.isShore) {
-              const nwTile = engine.worldManager.getTile(tx - 1, ty - 1);
-              const neTile = engine.worldManager.getTile(tx + 1, ty - 1);
-              const swTile = engine.worldManager.getTile(tx - 1, ty + 1);
-              const seTile = engine.worldManager.getTile(tx + 1, ty + 1);
-
-              // 1. Outer corners (where two adjacent cardinal directions are land)
-              const isCornerNW = !n && !w && (s || e);
-              const isCornerNE = !n && !e && (s || w);
-              const isCornerSW = !s && !w && (n || e);
-              const isCornerSE = !s && !e && (n || w);
-
-              if (isCornerNW) {
-                // NW Outer: Land is North & West, Water is South & East
-                const c = TILE_CROPS["coast_corner_nw"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (isCornerNE) {
-                // NE Outer: Land is North & East, Water is South & West
-                const c = TILE_CROPS["coast_corner_ne"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (isCornerSW) {
-                // SW Outer: Land is South & West, Water is North & East
-                const c = TILE_CROPS["coast_corner_sw"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (isCornerSE) {
-                // SE Outer: Land is South & East, Water is North & West
-                const c = TILE_CROPS["coast_corner_se"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else {
-                // Straight edges:
-                if (!n) {
-                  const c = TILE_CROPS["coast_sand_n"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (!s) {
-                  const c = TILE_CROPS["coast_sand_s"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (!w) {
-                  const c = TILE_CROPS["coast_sand_w"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (!e) {
-                  const c = TILE_CROPS["coast_sand_e"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-              }
-
-              // 2. Inner diagonal corner wave foam (cardinal sides are water, but diagonal neighbor is land):
-              const isLand = (t: any) => !t || (!t.isWater && !t.isBridge && !t.terrain?.startsWith("bridge_"));
-              if (n && w && isLand(nwTile)) {
-                const c = TILE_CROPS["coast_inner_nw"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              }
-              if (n && e && isLand(neTile)) {
-                const c = TILE_CROPS["coast_inner_ne"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              }
-              if (s && w && isLand(swTile)) {
-                const c = TILE_CROPS["coast_inner_sw"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              }
-              if (s && e && isLand(seTile)) {
-                const c = TILE_CROPS["coast_inner_se"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              }
-            }
+            chunk = { canvas, lastUsed: now };
+            this.terrainChunkCache.set(chunkKey, chunk);
+          } else {
+            chunk.lastUsed = now;
           }
-          // 2.5 Multi-Layer 3D Wooden Bridges & Platforms directly over water (no land underneath, with stilts & shadows)
-          else if (tile.isBridge || tile.terrain.startsWith("bridge_")) {
-            // 1. Water underneath (flows freely under bridge)
-            let waterCrop = TILE_CROPS["water_tile_01"];
-            const rippleHash = Math.abs(Math.sin(tx * 31.17 + ty * 97.53) * 43758.5453);
-            if (rippleHash > 0.88) {
-              waterCrop = TILE_CROPS["water_depth_01"];
-            } else if (rippleHash > 0.76) {
-              waterCrop = TILE_CROPS["water_depth_02"];
-            }
-            ctx.drawImage(
-              this.tilesetImg,
-              waterCrop.x,
-              waterCrop.y,
-              waterCrop.w,
-              waterCrop.h,
-              screen.sx,
-              screen.sy,
-              tileW,
-              tileH,
-            );
 
-            const isB = (t: any) => t && (t.isBridge || t.terrain?.startsWith("bridge_"));
-            const northTile = engine.worldManager.getTile(tx, ty - 1);
-            const southTile = engine.worldManager.getTile(tx, ty + 1);
-            const westTile = engine.worldManager.getTile(tx - 1, ty);
-            const eastTile = engine.worldManager.getTile(tx + 1, ty);
+          const worldX = cx * CHUNK_SIZE;
+          const worldY = cy * CHUNK_SIZE;
+          const screen = worldToScreen(worldX, worldY);
+          const screenNext = worldToScreen(worldX + CHUNK_SIZE, worldY + CHUNK_SIZE);
+          const chunkW = screenNext.sx - screen.sx + 1;
+          const chunkH = screenNext.sy - screen.sy + 1;
 
-            const hasBN = isB(northTile);
-            const hasBS = isB(southTile);
-            const hasBW = isB(westTile);
-            const hasBE = isB(eastTile);
+          ctx.drawImage(chunk.canvas, screen.sx, screen.sy, chunkW, chunkH);
+        }
+      }
 
-            // 2. Soft Drop Shadows on water directly under and extending onto adjacent water
-            ctx.fillStyle = "rgba(3, 14, 26, 0.42)";
-            ctx.fillRect(screen.sx, screen.sy, tileW, tileH);
-            if (!hasBE) {
-              ctx.fillRect(screen.sx + tileW, screen.sy + 3, 7, tileH + 3);
-            }
-            if (!hasBS) {
-              ctx.fillRect(screen.sx + 3, screen.sy + tileH - 1, tileW + 3, 7);
-            }
-            if (!hasBE && !hasBS) {
-              ctx.fillRect(screen.sx + tileW, screen.sy + tileH, 7, 7);
-            }
-
-            // 3. Elevated Wooden Plank Deck (elevated 3px up)
-            const deckOffsetY = -3;
-            const isHorizontalSpan = (hasBW || hasBE) && !hasBN && !hasBS;
-            const bridgeCrop = isHorizontalSpan
-              ? TILE_CROPS["bridge_wood_v"]
-              : TILE_CROPS["bridge_wood_h"];
-
-            if (bridgeCrop) {
-              ctx.drawImage(
-                this.tilesetImg,
-                bridgeCrop.x,
-                bridgeCrop.y,
-                bridgeCrop.w,
-                bridgeCrop.h,
-                screen.sx,
-                screen.sy + deckOffsetY,
-                tileW,
-                tileH,
-              );
-            }
-
-            // 4. 3D Front Timber Fascia Rim along south edge
-            if (!hasBS) {
-              const fy = screen.sy + tileH + deckOffsetY;
-              ctx.fillStyle = "#451a03";
-              ctx.fillRect(screen.sx, fy, tileW, 4);
-              ctx.fillStyle = "#b45309";
-              ctx.fillRect(screen.sx, fy, tileW, 1);
-              ctx.fillStyle = "#1e0e02";
-              ctx.fillRect(screen.sx, fy + 3, tileW, 1);
-            }
-
-            // 5. Timber curb rails along exposed edges
-            if (!hasBW) {
-              ctx.fillStyle = "#78350f";
-              ctx.fillRect(screen.sx, screen.sy + deckOffsetY, 2, tileH);
-              ctx.fillStyle = "#b45309";
-              ctx.fillRect(screen.sx + 1, screen.sy + deckOffsetY, 1, tileH);
-            }
-            if (!hasBE) {
-              ctx.fillStyle = "#78350f";
-              ctx.fillRect(screen.sx + tileW - 2, screen.sy + deckOffsetY, 2, tileH);
-              ctx.fillStyle = "#b45309";
-              ctx.fillRect(screen.sx + tileW - 2, screen.sy + deckOffsetY, 1, tileH);
-            }
-            if (!hasBN) {
-              ctx.fillStyle = "#78350f";
-              ctx.fillRect(screen.sx, screen.sy + deckOffsetY, tileW, 2);
-              ctx.fillStyle = "#b45309";
-              ctx.fillRect(screen.sx, screen.sy + deckOffsetY, tileW, 1);
-            }
-
-            // 6. Wooden Stilts / Pilings dipping into water (drawn ON TOP of deck rim, extending down into water)
-            const stiltW = Math.max(3, Math.round(tileW * 0.18));
-            const stiltH = Math.max(8, Math.round(tileH * 0.42));
-
-            const drawStilt = (px: number, py: number) => {
-              // Shadow under post on water
-              ctx.fillStyle = "rgba(2, 10, 20, 0.55)";
-              ctx.fillRect(px + 2, py + 2, stiltW + 3, stiltH + 3);
-              // Timber post body
-              ctx.fillStyle = "#2d1204";
-              ctx.fillRect(px, py, stiltW, stiltH);
-              ctx.fillStyle = "#78350f";
-              ctx.fillRect(px + 1, py, Math.max(1, stiltW - 2), stiltH);
-              ctx.fillStyle = "#c86414";
-              ctx.fillRect(px + 1, py, 1, Math.max(1, stiltH - 2));
-              // Submerged waterline ripple ring
-              ctx.fillStyle = "rgba(186, 230, 253, 0.85)";
-              ctx.fillRect(px - 2, py + stiltH - 2, stiltW + 4, 1.5);
-              ctx.fillStyle = "rgba(2, 44, 34, 0.45)";
-              ctx.fillRect(px - 1, py + stiltH, stiltW + 2, 1);
-            };
-
-            // South edge stilts
-            if (!hasBS) {
-              if (!hasBW) {
-                drawStilt(screen.sx + 2, screen.sy + tileH - 2);
-              }
-              if (!hasBE) {
-                drawStilt(screen.sx + tileW - stiltW - 2, screen.sy + tileH - 2);
-              }
-              if (hasBW && hasBE) {
-                drawStilt(screen.sx + Math.round(tileW * 0.5 - stiltW / 2), screen.sy + tileH - 2);
-              }
-            }
-            // Interval side pilings along West and East edges
-            if ((Math.abs(tx) + Math.abs(ty)) % 2 === 1) {
-              if (!hasBW) {
-                drawStilt(screen.sx - 3, screen.sy + Math.round(tileH * 0.25));
-              }
-              if (!hasBE) {
-                drawStilt(screen.sx + tileW - 1, screen.sy + Math.round(tileH * 0.25));
-              }
-            }
-          }
-          // 3. Connected Dirt Pathways & Cobblestone Highways (Orthogonal Bitmask Autotiling)
-          else if (
-            tile.isRoad ||
-            tile.terrain.startsWith("path_") ||
-            tile.terrain.startsWith("dirt_") ||
-            tile.terrain.startsWith("stone_cobble")
-          ) {
-            const roadInfo = engine.worldManager.getRoadNeighbors(tx, ty);
-            const roadMask = roadInfo.bitmask;
-
-            if (tile.terrain.startsWith("stone_cobble")) {
-              // Cobblestone 3x3 autotile
-              let cobbleCrop = TILE_CROPS["cobble_c"];
-              if (roadMask === 3) cobbleCrop = TILE_CROPS["cobble_tr"];
-              else if (roadMask === 6) cobbleCrop = TILE_CROPS["cobble_br"];
-              else if (roadMask === 12) cobbleCrop = TILE_CROPS["cobble_bl"];
-              else if (roadMask === 9) cobbleCrop = TILE_CROPS["cobble_tl"];
-              else cobbleCrop = TILE_CROPS["cobble_c"];
-
-              ctx.drawImage(
-                this.tilesetImg,
-                cobbleCrop.x,
-                cobbleCrop.y,
-                cobbleCrop.w,
-                cobbleCrop.h,
-                screen.sx,
-                screen.sy,
-                tileW,
-                tileH,
-              );
-            } else {
-              // Primary textured dirt trail surface with deterministic pebble scatter
-              const hash = Math.abs(Math.sin(tx * 31.17 + ty * 97.53) * 43758.5453);
-              let dirtCrop = TILE_CROPS["path_center"];
-              const v = Math.floor(hash * 10);
-              if (v === 1) dirtCrop = TILE_CROPS["path_pebble_01"];
-              else if (v === 2) dirtCrop = TILE_CROPS["path_pebble_02"];
-              else if (v === 3) dirtCrop = TILE_CROPS["path_pebble_03"];
-              else if (v === 4) dirtCrop = TILE_CROPS["path_pebble_04"];
-              else if (v === 5) dirtCrop = TILE_CROPS["path_pebble_05"];
-
-              const n = roadInfo.n;
-              const s = roadInfo.s;
-              const w = roadInfo.w;
-              const e = roadInfo.e;
-              const ne = roadInfo.ne;
-              const nw = roadInfo.nw;
-              const se = roadInfo.se;
-              const sw = roadInfo.sw;
-
-              // Check outer turn corners first (including diagonal stair-step highway connections):
-              const is_corner_tl = !n && !w && (s || sw) && (e || ne);
-              const is_corner_tr = !n && !e && (s || se) && (w || nw);
-              const is_corner_bl = !s && !w && (n || nw) && (e || se);
-              const is_corner_br = !s && !e && (n || ne) && (w || sw);
-
-              if (is_corner_tl) {
-                // Dirt curves from S to E (NW outer corner)
-                const c = TILE_CROPS["path_corner_tl"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (is_corner_tr) {
-                // Dirt curves from S to W (NE outer corner)
-                const c = TILE_CROPS["path_corner_tr"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (is_corner_bl) {
-                // Dirt curves from N to E (SW outer corner)
-                const c = TILE_CROPS["path_corner_bl"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (is_corner_br) {
-                // Dirt curves from N to W (SE outer corner)
-                const c = TILE_CROPS["path_corner_br"];
-                ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-              } else {
-                // Base dirt fill for straight paths, junctions, crossroads, and dead ends
-                ctx.drawImage(
-                  this.tilesetImg,
-                  dirtCrop.x,
-                  dirtCrop.y,
-                  dirtCrop.w,
-                  dirtCrop.h,
-                  screen.sx,
-                  screen.sy,
-                  tileW,
-                  tileH,
-                );
-
-                // Overlay organic scalloped edges on closed sides
-                if (!n) {
-                  const c = TILE_CROPS["path_top"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (!s) {
-                  const c = TILE_CROPS["path_bottom"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (!w) {
-                  const c = TILE_CROPS["path_left"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (!e) {
-                  const c = TILE_CROPS["path_right"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-
-                // Inner corner notches (when path turns around an inner corner)
-                if (n && e && !roadInfo.ne) {
-                  const c = TILE_CROPS["path_notch_ne"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (n && w && !roadInfo.nw) {
-                  const c = TILE_CROPS["path_notch_nw"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (s && e && !roadInfo.se) {
-                  const c = TILE_CROPS["path_notch_se"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-                if (s && w && !roadInfo.sw) {
-                  const c = TILE_CROPS["path_notch_sw"];
-                  ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-                }
-              }
-            }
-          }
-          // 4. Sand Shorelines & Beaches with Seamless Grass Fringe Autotiling
-          else if (tile.terrain === "sand_tile_01") {
-            const crop = TILE_CROPS["sand_tile_01"];
-            ctx.drawImage(
-              this.tilesetImg,
-              crop.x,
-              crop.y,
-              crop.w,
-              crop.h,
-              screen.sx,
-              screen.sy,
-              tileW,
-              tileH,
-            );
-
-            // Overlay soft scalloped grass fringes where sand meets grass
-            const nTile = engine.worldManager.getTile(tx, ty - 1);
-            const sTile = engine.worldManager.getTile(tx, ty + 1);
-            const wTile = engine.worldManager.getTile(tx - 1, ty);
-            const eTile = engine.worldManager.getTile(tx + 1, ty);
-
-            const isGrass = (t: any) => t && !t.isWater && t.terrain !== "sand_tile_01";
-
-            if (isGrass(nTile)) {
-              const c = TILE_CROPS["path_top"];
-              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-            }
-            if (isGrass(sTile)) {
-              const c = TILE_CROPS["path_bottom"];
-              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-            }
-            if (isGrass(wTile)) {
-              const c = TILE_CROPS["path_left"];
-              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-            }
-            if (isGrass(eTile)) {
-              const c = TILE_CROPS["path_right"];
-              ctx.drawImage(this.tilesetImg, c.x, c.y, c.w, c.h, screen.sx, screen.sy, tileW, tileH);
-            }
-          }
-          // 5. Land Grassland bordering Water (Seamless River & Pond Banks)
-          else {
-            const shore = engine.worldManager.getWaterShoreBitmask(tx, ty);
-            if (shore.isShore) {
-              // Outer corners on land:
-              if (shore.hasWaterS && shore.hasWaterE) {
-                const bc = TILE_CROPS["water_corner_nw"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterS && shore.hasWaterW) {
-                const bc = TILE_CROPS["water_corner_ne"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterN && shore.hasWaterE) {
-                const bc = TILE_CROPS["water_corner_sw"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterN && shore.hasWaterW) {
-                const bc = TILE_CROPS["water_corner_se"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterS) {
-                const bc = TILE_CROPS["water_bank_n"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterN) {
-                const bc = TILE_CROPS["water_bank_s"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterE) {
-                const bc = TILE_CROPS["water_bank_w"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              } else if (shore.hasWaterW) {
-                const bc = TILE_CROPS["water_bank_e"];
-                ctx.drawImage(this.tilesetImg, bc.x, bc.y, bc.w, bc.h, screen.sx, screen.sy, tileW, tileH);
-              }
-            }
+      if (this.terrainChunkCache.size > 64) {
+        for (const [key, c] of this.terrainChunkCache.entries()) {
+          if (now - c.lastUsed > 30000) {
+            this.terrainChunkCache.delete(key);
           }
         }
       }
@@ -1058,23 +1103,8 @@ export class SurvivalRenderer {
           const tileW = screenNext.sx - screen.sx + 1;
           const tileH = screenNext.sy - screen.sy + 1;
 
-          if (
-            this.soilImg &&
-            this.soilImg.complete &&
-            this.soilImg.naturalWidth > 0
-          ) {
-            ctx.drawImage(
-              this.soilImg,
-              0,
-              0,
-              this.soilImg.naturalWidth,
-              this.soilImg.naturalHeight,
-              screen.sx,
-              screen.sy,
-              tileW,
-              tileH,
-            );
-          } else if (this.tilesetImg && this.tilesetImg.complete) {
+          // 1. Draw warm dirt ground underneath (matching reference image dirt field)
+          if (this.tilesetImg && this.tilesetImg.complete) {
             const dirtCrop = TILE_CROPS["dirt_tile_01"];
             ctx.drawImage(
               this.tilesetImg,
@@ -1086,6 +1116,28 @@ export class SurvivalRenderer {
               screen.sy,
               tileW,
               tileH,
+            );
+          }
+
+          // 2. Draw circular tilled soil mound (soil_04.png) centered in the cell
+          if (
+            this.soilImg &&
+            this.soilImg.complete &&
+            this.soilImg.naturalWidth > 0
+          ) {
+            const soilW = tileW;
+            const soilH = Math.round(tileH * (12 / 16));
+            const soilY = screen.sy + Math.round(tileH * (3 / 16));
+            ctx.drawImage(
+              this.soilImg,
+              0,
+              0,
+              this.soilImg.naturalWidth,
+              this.soilImg.naturalHeight,
+              screen.sx,
+              soilY,
+              soilW,
+              soilH,
             );
           }
         }
@@ -1545,13 +1597,13 @@ export class SurvivalRenderer {
                 const cropImg = this.getCropImage(cell.cropId!);
                 
                 if (cropImg) {
-                  // Reduced crop size by ~38% so crops sit cleanly in each furrow without sticking together
-                  const cropW = cellSize * 0.58;
-                  const cropH = cellSize * 0.70;
+                  // Sized and positioned to sit nestled inside the circular soil_04.png mound
+                  const cropW = Math.round(cellSize * (10 / 16) * 1.15);
+                  const cropH = Math.round(cellSize * (13 / 16) * 1.15);
                   ctx.drawImage(
                     cropImg,
-                    screen.sx + (cellSize - cropW) / 2,
-                    screen.sy + cellSize * 0.82 - cropH,
+                    screen.sx + Math.round((cellSize - cropW) / 2),
+                    screen.sy + Math.round(cellSize * 0.90 - cropH),
                     cropW,
                     cropH,
                   );
@@ -1592,37 +1644,74 @@ export class SurvivalRenderer {
                   ? Math.random() * 4 - 2
                   : 0;
 
-              if (res.type === "tree") {
-                // Trees have high-detail ground shadows baked into their sprites (trees_and_bushes.png)
-                if (this.treeBushImg && this.treeBushImg.complete) {
-                  const crop = TREE_BUSH_CROPS.tree_01;
+              if (res.type === "tree" || res.type.startsWith("tree_")) {
+                const treeVariants = ["tree_01", "tree_02", "tree_03", "tree_04", "tree_05", "tree_small_01", "tree_small_02"];
+                const treeType = res.subType || treeVariants[Math.abs(Math.floor(res.x * 37 + res.y * 19 + res.id)) % treeVariants.length];
+
+                // Periodic sinusoidal wind sway on foliage
+                const windSway = Math.sin(Date.now() / 650 + res.x * 1.4 + res.y * 0.8) * 2.2;
+                const rustleWobble = res.shakeTimer && res.shakeTimer > 0 ? Math.sin(res.shakeTimer * 30) * 3 : 0;
+
+                // Dynamic canopy walk-behind transparency (sub-tile walk-behind)
+                const isPlayerBehind =
+                  (engine.player.x >= res.x - 0.6 &&
+                   engine.player.x <= res.x + res.w + 0.6 &&
+                   engine.player.y >= res.y - 1.4 &&
+                   engine.player.y <= res.y + res.h - 0.2) ||
+                  (engine.remotePlayers && engine.remotePlayers.some((rp: any) =>
+                     rp.x >= res.x - 0.6 &&
+                     rp.x <= res.x + res.w + 0.6 &&
+                     rp.y >= res.y - 1.4 &&
+                     rp.y <= res.y + res.h - 0.2
+                  ));
+
+                ctx.save();
+                if (isPlayerBehind) {
+                  ctx.globalAlpha = 0.45;
+                }
+
+                if (treeType === "tree_small_01" && this.decoTree1Img && this.decoTree1Img.complete) {
+                  const animFrame = Math.floor(Date.now() / 250) % 4;
+                  const treeW = cellSize * 2.0;
+                  const treeH = treeW * (34 / 32);
+                  const dx = screen.sx + (cellSize * res.w - treeW) / 2;
+                  const dy = screen.sy + cellSize * res.h - treeH;
+                  ctx.drawImage(
+                    this.decoTree1Img,
+                    animFrame * 32,
+                    0,
+                    32,
+                    34,
+                    dx + shakeOffset + windSway * 0.5 + rustleWobble,
+                    dy,
+                    treeW,
+                    treeH,
+                  );
+                } else if (treeType === "tree_small_02" && this.decoTree2Img && this.decoTree2Img.complete) {
+                  const animFrame = Math.floor(Date.now() / 250) % 4;
+                  const treeW = cellSize * 1.8;
+                  const treeH = treeW * (43 / 28);
+                  const dx = screen.sx + (cellSize * res.w - treeW) / 2;
+                  const dy = screen.sy + cellSize * res.h - treeH;
+                  ctx.drawImage(
+                    this.decoTree2Img,
+                    animFrame * 28,
+                    0,
+                    28,
+                    43,
+                    dx + shakeOffset + windSway * 0.5 + rustleWobble,
+                    dy,
+                    treeW,
+                    treeH,
+                  );
+                } else if (this.treeBushImg && this.treeBushImg.complete) {
+                  const crop = TREE_BUSH_CROPS[treeType] || TREE_BUSH_CROPS.tree_01;
                   const treeW = cellSize * 3.0;
                   const aspect = crop.h / crop.w;
                   const treeH = treeW * aspect;
                   const dx = screen.sx + (cellSize * 2 - treeW) / 2;
                   const dy = screen.sy + cellSize * 2 - treeH;
 
-                  // Periodic sinusoidal wind sway on foliage
-                  const windSway = Math.sin(Date.now() / 650 + res.x * 1.4 + res.y * 0.8) * 2.2;
-                  const rustleWobble = res.shakeTimer && res.shakeTimer > 0 ? Math.sin(res.shakeTimer * 30) * 3 : 0;
-
-                  // Dynamic canopy walk-behind transparency (sub-tile walk-behind)
-                  const isPlayerBehind =
-                    (engine.player.x >= res.x - 0.6 &&
-                     engine.player.x <= res.x + res.w + 0.6 &&
-                     engine.player.y >= res.y - 1.4 &&
-                     engine.player.y <= res.y + res.h - 0.2) ||
-                    (engine.remotePlayers && engine.remotePlayers.some((rp: any) =>
-                       rp.x >= res.x - 0.6 &&
-                       rp.x <= res.x + res.w + 0.6 &&
-                       rp.y >= res.y - 1.4 &&
-                       rp.y <= res.y + res.h - 0.2
-                    ));
-
-                  ctx.save();
-                  if (isPlayerBehind) {
-                    ctx.globalAlpha = 0.45;
-                  }
                   ctx.drawImage(
                     this.treeBushImg,
                     crop.x,
@@ -1634,8 +1723,8 @@ export class SurvivalRenderer {
                     treeW,
                     treeH,
                   );
-                  ctx.restore();
                 }
+                ctx.restore();
               } else if (res.type === "rock" || res.type === "iron_rock") {
                 // Ground shadow
                 ctx.fillStyle = "rgba(15, 23, 42, 0.32)";
@@ -1682,8 +1771,25 @@ export class SurvivalRenderer {
                   }
                 }
               } else if (res.type === "bush") {
-                if (this.treeBushImg && this.treeBushImg.complete) {
-                  const crop = TREE_BUSH_CROPS.bush_01;
+                const isMushroom = res.subType === "red_mushroom" || res.subType === "blue_mushroom";
+                if (isMushroom) {
+                  const mKey = res.subType === "red_mushroom" ? "mushrooms_deco_red" : "mushrooms_deco_blue";
+                  const img = this.getSpriteImage(mKey);
+                  if (img) {
+                    const mW = cellSize * 0.9;
+                    const mH = cellSize * 0.9;
+                    ctx.drawImage(
+                      img,
+                      screen.sx + (cellSize - mW) / 2 + shakeOffset,
+                      screen.sy + (cellSize - mH) / 2,
+                      mW,
+                      mH,
+                    );
+                  }
+                } else if (this.treeBushImg && this.treeBushImg.complete) {
+                  const bushVariants = ["bush_01", "bush_02", "bush_03", "bush_04"];
+                  const bushType = res.subType || bushVariants[Math.abs(Math.floor(res.x * 23 + res.y * 41 + res.id)) % bushVariants.length];
+                  const crop = TREE_BUSH_CROPS[bushType] || TREE_BUSH_CROPS.bush_01;
                   const bushW = cellSize * 1.3;
                   const aspect = crop.h / crop.w;
                   const bushH = bushW * aspect;
@@ -1726,12 +1832,12 @@ export class SurvivalRenderer {
                 if (farmCropId) {
                   const cropImg = this.getCropImage(farmCropId);
                   if (cropImg) {
-                    const cropW = cellSize * 0.58;
-                    const cropH = cellSize * 0.70;
+                    const cropW = Math.round(cellSize * (10 / 16) * 1.15);
+                    const cropH = Math.round(cellSize * (13 / 16) * 1.15);
                     ctx.drawImage(
                       cropImg,
-                      screen.sx + (cellSize - cropW) / 2,
-                      screen.sy + cellSize * 0.82 - cropH,
+                      screen.sx + Math.round((cellSize - cropW) / 2),
+                      screen.sy + Math.round(cellSize * 0.90 - cropH),
                       cropW,
                       cropH,
                     );
@@ -1800,8 +1906,15 @@ export class SurvivalRenderer {
             ctx.fillStyle = "#94a3b8";
             ctx.fillRect(screen.sx + 2, screen.sy + 2, cellSize / 2 - 4, 1.5);
           } else if (struct.type === "farm_soil") {
+            if (this.tilesetImg && this.tilesetImg.complete) {
+              const dirtCrop = TILE_CROPS["dirt_tile_01"];
+              ctx.drawImage(this.tilesetImg, dirtCrop.x, dirtCrop.y, dirtCrop.w, dirtCrop.h, screen.sx, screen.sy, cellSize, cellSize);
+            }
             if (this.soilImg && this.soilImg.complete && this.soilImg.naturalWidth > 0) {
-              ctx.drawImage(this.soilImg, screen.sx, screen.sy, cellSize, cellSize);
+              const soilW = cellSize;
+              const soilH = Math.round(cellSize * (12 / 16));
+              const soilY = screen.sy + Math.round(cellSize * (3 / 16));
+              ctx.drawImage(this.soilImg, screen.sx, soilY, soilW, soilH);
             } else {
               ctx.fillStyle = "#3d2314";
               ctx.fillRect(screen.sx, screen.sy, cellSize, cellSize);
@@ -2543,7 +2656,7 @@ export class SurvivalRenderer {
     // 6.7 Player Character & Held Item
     if (!this.isWorldGenMode && !this.isMenuMode) {
       depthList.push({
-        yOrder: engine.player.y + 0.5,
+        yOrder: engine.player.y + 0.92 + (engine.player.z || 0) * 0.05,
         draw: () => {
           const p = engine.player;
         const screen = worldToScreen(p.x, p.y);
@@ -2641,8 +2754,12 @@ export class SurvivalRenderer {
         }
 
         const isSwinging = p.swingTimer > 0;
+        const tierH = Math.round(cellSize * 0.5);
+        const surfaceZ = engine.getSurfaceZAt ? engine.getSurfaceZAt(p.x, p.y) : 0;
+        const pZ = p.z || 0;
+        const airHeight = Math.max(0, pZ - surfaceZ);
         const playerCenterX = screen.sx + cellSize / 2;
-        const groundY = screen.sy + cellSize / 2;
+        const groundY = screen.sy + cellSize / 2 - surfaceZ * tierH;
 
         // RENDER CHARACTER BODY WITH INTEGRATED TOOL ANIMATION
         const playerEntity: any = {
@@ -2657,7 +2774,7 @@ export class SurvivalRenderer {
             action,
             currentFrame: frameIndex,
             flipX: isFacingLeft,
-            jumpOffset: p.hopOffset * 24,
+            jumpOffset: airHeight * tierH + (p.hopOffset || 0) * 12,
             eatingBobOffset: 0,
             deathAlpha: p.isDead ? 1.0 : 1.0,
             hasTool: isToolOrWeapon,
@@ -2781,11 +2898,15 @@ export class SurvivalRenderer {
     if (!this.isMenuMode && engine.remotePlayers && engine.remotePlayers.length > 0) {
       for (const rp of engine.remotePlayers) {
         depthList.push({
-          yOrder: rp.y + 0.5,
+          yOrder: rp.y + 0.92 + (rp.z || 0) * 0.05,
           draw: () => {
             const screen = worldToScreen(rp.x, rp.y);
+            const tierH = Math.round(cellSize * 0.5);
+            const rpSurfaceZ = engine.getSurfaceZAt ? engine.getSurfaceZAt(rp.x, rp.y) : 0;
+            const rpZ = rp.z !== undefined ? rp.z : rpSurfaceZ;
+            const rpAirHeight = Math.max(0, rpZ - rpSurfaceZ);
             const playerCenterX = screen.sx + cellSize / 2;
-            const groundY = screen.sy + cellSize / 2;
+            const groundY = screen.sy + cellSize / 2 - rpSurfaceZ * tierH;
             const isFacingLeft =
               rp.facing === "LEFT" || rp.direction === "LEFT";
 
@@ -2883,7 +3004,7 @@ export class SurvivalRenderer {
                 action,
                 currentFrame: frameIndex,
                 flipX: isFacingLeft,
-                jumpOffset: (rp.hopOffset || 0) * 24,
+                jumpOffset: rpAirHeight * tierH + (rp.hopOffset || 0) * 12,
                 eatingBobOffset: 0,
                 deathAlpha: 1.0,
                 hasTool: isToolOrWeapon,
@@ -3173,67 +3294,40 @@ export class SurvivalRenderer {
       ctx.save();
       if (is3D) {
         const W = cellSize;
-        const dH = Math.round(W * 0.5);
-        const cubeHeight = Math.round(W * 0.65);
-        const cx = screen.sx + W / 2;
-        const by = screen.sy + Math.round(W * 0.65) - z * cubeHeight;
-        const ty = by - cubeHeight;
+        const tierH = Math.round(W * 0.5);
+        const topFaceX = screen.sx;
+        const topFaceTopY = screen.sy - (z + 1) * tierH;
+        const topFaceH = W;
+        const faceTopY = topFaceTopY + topFaceH;
+        const faceH = tierH;
 
         const fillTop = engine.isBuildPreviewValid
           ? "rgba(34, 197, 94, 0.45)"
           : "rgba(239, 68, 68, 0.45)";
-        const fillLeft = engine.isBuildPreviewValid
-          ? "rgba(22, 163, 74, 0.40)"
-          : "rgba(220, 38, 38, 0.40)";
-        const fillRight = engine.isBuildPreviewValid
-          ? "rgba(21, 128, 61, 0.50)"
-          : "rgba(185, 28, 28, 0.50)";
+        const fillFront = engine.isBuildPreviewValid
+          ? "rgba(22, 163, 74, 0.55)"
+          : "rgba(220, 38, 38, 0.55)";
         const strokeColor = engine.isBuildPreviewValid ? "#22c55e" : "#ef4444";
 
-        // 1. Top Diamond Face
-        ctx.beginPath();
-        ctx.moveTo(cx, ty - dH / 2);
-        ctx.lineTo(cx + W / 2, ty);
-        ctx.lineTo(cx, ty + dH / 2);
-        ctx.lineTo(cx - W / 2, ty);
-        ctx.closePath();
+        // 1. Top Horizontal Face
         ctx.fillStyle = fillTop;
-        ctx.fill();
+        ctx.fillRect(topFaceX, topFaceTopY, W, topFaceH);
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 1.5;
-        ctx.stroke();
+        ctx.strokeRect(topFaceX, topFaceTopY, W, topFaceH);
 
-        // 2. Left Face Quad
-        ctx.beginPath();
-        ctx.moveTo(cx - W / 2, ty);
-        ctx.lineTo(cx, ty + dH / 2);
-        ctx.lineTo(cx, by + dH / 2);
-        ctx.lineTo(cx - W / 2, by);
-        ctx.closePath();
-        ctx.fillStyle = fillLeft;
-        ctx.fill();
+        // 2. Front South Vertical Face
+        ctx.fillStyle = fillFront;
+        ctx.fillRect(topFaceX, faceTopY, W, faceH);
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // 3. Right Face Quad
-        ctx.beginPath();
-        ctx.moveTo(cx, ty + dH / 2);
-        ctx.lineTo(cx + W / 2, ty);
-        ctx.lineTo(cx + W / 2, by);
-        ctx.lineTo(cx, by + dH / 2);
-        ctx.closePath();
-        ctx.fillStyle = fillRight;
-        ctx.fill();
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+        ctx.strokeRect(topFaceX, faceTopY, W, faceH);
 
         // Elevation Stack Badge
         ctx.fillStyle = "#ffffff";
         ctx.font = `bold ${Math.max(10, Math.round(11 * (this.zoom / 2)))}px sans-serif`;
         ctx.textAlign = "center";
-        ctx.fillText(`Tier ${z + 1}`, cx, ty - dH / 2 - 6);
+        ctx.fillText(`Tier ${z + 1}`, topFaceX + W / 2, topFaceTopY - 6);
       } else {
         const topX = screen.sx;
         const topY = screen.sy;
@@ -3668,24 +3762,25 @@ export class SurvivalRenderer {
 
     const W = cellSize;
     // Consistent 2.5D tier vertical height increment (proportional to cell size)
-    const tierH = Math.round(W * 0.54);
-    const topDepth = Math.round(W * 0.60);
-    const zLift = block.z * tierH;
+    const tierH = Math.round(W * 0.5);
 
-    // Base ground contact Y
+    // Top face is an oblique square (W x W) elevated by (z + 1) * tierH above ground tile (sx, sy)
+    const topFaceTopY = sy - (block.z + 1) * tierH;
+    const topFaceH = W;
+    // Front south face drops vertically down by tierH from the bottom edge of top face
+    const faceTopY = topFaceTopY + topFaceH; // = sy + W - (block.z + 1) * tierH
+    const faceBottomY = faceTopY + tierH;    // = sy + W - block.z * tierH
     const groundBottomY = sy + W;
-    const faceBottomY = groundBottomY - zLift;
-    const faceTopY = faceBottomY - tierH;
-    const topFaceTopY = faceTopY - topDepth;
 
     // Check adjacent neighbors at same elevation to join continuous walls seamlessly
     const hasEast = !!engine.getBlockAt(block.x + 1, block.y, block.z);
     const hasWest = !!engine.getBlockAt(block.x - 1, block.y, block.z);
     const hasNorth = !!engine.getBlockAt(block.x, block.y - 1, block.z);
+    const hasSouth = !!engine.getBlockAt(block.x, block.y + 1, block.z);
     const hasBlockAbove = !!engine.getBlockAt(block.x, block.y, block.z + 1);
 
     // ── 0. GROUND CONTACT SHADOW & HEIGHT-AWARE CAST SHADOW ──
-    if (block.z === 0) {
+    if (block.z === 0 && !hasSouth) {
       // Ground contact shadow at base of tier 0
       ctx.save();
       ctx.fillStyle = "rgba(10, 18, 12, 0.40)";
@@ -3709,21 +3804,22 @@ export class SurvivalRenderer {
       ctx.save();
       ctx.fillStyle = "rgba(8, 16, 26, 0.18)";
       ctx.beginPath();
-      ctx.moveTo(sx, topFaceTopY + topDepth * 0.3);
+      ctx.moveTo(sx, topFaceTopY + topFaceH * 0.3);
       ctx.lineTo(sx - shadowLength * 0.35, topFaceTopY - shadowLength);
       ctx.lineTo(sx + W - shadowLength * 0.35, topFaceTopY - shadowLength);
-      ctx.lineTo(sx + W, topFaceTopY + topDepth * 0.3);
+      ctx.lineTo(sx + W, topFaceTopY + topFaceH * 0.3);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
 
     // ── 1. FRONT VERTICAL FACE (Direct South-Facing, Directional Diffuse Shade) ──
-    ctx.save();
-    const faceW = W + (hasEast ? 1 : 0); // eliminate 1px subpixel seams between joined wall blocks
-    const faceH = tierH;
+    if (!hasSouth) {
+      ctx.save();
+      const faceW = W + (hasEast ? 1 : 0); // eliminate 1px subpixel seams between joined wall blocks
+      const faceH = tierH + 1; // 1px overlap with block below
 
-    switch (block.material) {
+      switch (block.material) {
       case "block_stone": {
         // Medium granite tone
         ctx.fillStyle = "#475569";
@@ -3849,12 +3945,13 @@ export class SurvivalRenderer {
     ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
     ctx.fillRect(sx, faceBottomY - 1, faceW, 1);
     ctx.restore();
+    }
 
     // ── 2. TOP HORIZONTAL FACE (Sunlit Overhead Surface) ──
     if (!hasBlockAbove) {
       ctx.save();
       const topW = W + (hasEast ? 1 : 0);
-      const topH = topDepth;
+      const topH = topFaceH + (hasSouth ? 1 : 0);
 
       switch (block.material) {
         case "block_stone": {

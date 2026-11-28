@@ -11,45 +11,25 @@ import {
   HouseRoom,
   SPRITE_PROPS,
 } from './HouseInteriorGenerator';
+import { getMasterTilesheetImage, getAtlasRect } from '../data/masterTilesheetData';
 
 export class DetailedHouseRenderer {
   private cellSize: number = 48;
+  private masterTilesheetImg: HTMLImageElement;
   private propsImages: Record<string, HTMLImageElement> = {};
   private soilImg: HTMLImageElement | null = null;
   private loaded: boolean = false;
 
   constructor(cellSize: number = 48) {
     this.cellSize = cellSize;
+    this.masterTilesheetImg = getMasterTilesheetImage();
+    this.soilImg = this.masterTilesheetImg;
   }
 
   public async preloadAssets(): Promise<void> {
     if (this.loaded || typeof window === 'undefined') return;
-
-    const promises = Object.entries(SPRITE_PROPS).map(([key, url]) => {
-      return new Promise<void>((resolve) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          this.propsImages[key] = img;
-          resolve();
-        };
-        img.onerror = () => resolve();
-        img.src = url;
-      });
-    });
-
-    const soilPromise = new Promise<void>((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        this.soilImg = img;
-        resolve();
-      };
-      img.onerror = () => resolve();
-      img.src = '/tilled_soil.png';
-    });
-
-    await Promise.all([...promises, soilPromise]);
+    this.masterTilesheetImg = getMasterTilesheetImage();
+    this.soilImg = this.masterTilesheetImg;
     this.loaded = true;
   }
 
@@ -275,25 +255,25 @@ export class DetailedHouseRenderer {
       this.render3DTable(ctx, fx, fy, fw, fh);
     } else if (furn.spriteUrl) {
       const propKey = Object.keys(SPRITE_PROPS).find(k => SPRITE_PROPS[k] === furn.spriteUrl);
-      const cachedImg = propKey ? this.propsImages[propKey] : null;
+      const propRect = getAtlasRect(furn.spriteUrl) || (propKey ? getAtlasRect('gm_' + propKey) : null);
 
-      if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
-        const scale = Math.min((fw * 1.15) / cachedImg.width, (fh * 1.15) / cachedImg.height);
-        const dw = cachedImg.width * scale;
-        const dh = cachedImg.height * scale;
+      if (this.masterTilesheetImg && propRect) {
+        const scale = Math.min((fw * 1.15) / propRect.w, (fh * 1.15) / propRect.h);
+        const dw = propRect.w * scale;
+        const dh = propRect.h * scale;
         const dx = fx + (fw - dw) / 2;
         const dy = fy + fh - dh;
 
-        ctx.drawImage(cachedImg, dx, dy, dw, dh);
+        ctx.drawImage(this.masterTilesheetImg, propRect.x, propRect.y, propRect.w, propRect.h, dx, dy, dw, dh);
       } else if (furn.type === 'chest') {
         this.render3DChest(ctx, fx, fy, fw, fh);
       } else if (furn.type === 'flower') {
         this.renderPottedFlower(ctx, fx, fy, fw, fh);
       } else if (furn.crop) {
-        ctx.drawImage(tilesetImg, furn.crop.x, furn.crop.y, furn.crop.w, furn.crop.h, fx, fy, fw, fh);
+        ctx.drawImage(this.masterTilesheetImg, furn.crop.x, furn.crop.y, furn.crop.w, furn.crop.h, fx, fy, fw, fh);
       }
     } else if (furn.crop) {
-      ctx.drawImage(tilesetImg, furn.crop.x, furn.crop.y, furn.crop.w, furn.crop.h, fx, fy, fw, fh);
+      ctx.drawImage(this.masterTilesheetImg, furn.crop.x, furn.crop.y, furn.crop.w, furn.crop.h, fx, fy, fw, fh);
     }
   }
 
@@ -1543,9 +1523,10 @@ export class DetailedHouseRenderer {
         const gy = py + y * cs;
 
         if (isGarden) {
-          // Dedicated tilled soil texture
-          if (this.soilImg && this.soilImg.complete && this.soilImg.naturalWidth > 0) {
-            ctx.drawImage(this.soilImg, gx, gy, cs, cs);
+          // Dedicated tilled soil texture from master tilesheet
+          const soilRect = getAtlasRect('tilled_soil');
+          if (this.masterTilesheetImg && soilRect) {
+            ctx.drawImage(this.masterTilesheetImg, soilRect.x, soilRect.y, soilRect.w, soilRect.h, gx, gy, cs, cs);
           } else {
             // Dark Rich Tilled Garden Soil fallback
             ctx.fillStyle = '#382010';
@@ -1738,9 +1719,9 @@ export class DetailedHouseRenderer {
     y: number,
     cs: number
   ): void {
-    const campImg = this.propsImages['campfire'];
-    if (campImg && campImg.complete && campImg.naturalWidth > 0) {
-      ctx.drawImage(campImg, x, y, cs * 1.15, cs * 1.15);
+    const campRect = getAtlasRect('gm_campfire') || getAtlasRect('/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Gamemaker/sprites/spr_deco_campfire/d292d1cc-d3d3-4222-9506-b1c7072c523c.png');
+    if (this.masterTilesheetImg && campRect) {
+      ctx.drawImage(this.masterTilesheetImg, campRect.x, campRect.y, campRect.w, campRect.h, x, y, cs * 1.15, cs * 1.15);
     } else {
       ctx.save();
       // Shadow

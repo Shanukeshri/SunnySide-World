@@ -37,6 +37,17 @@ import { isAssetCollidable } from "./data/assetCollision";
 import { WorldManager } from "./game/WorldManager";
 import { NetworkClient } from "./client/NetworkClient";
 import "playroomkit/style.css";
+import {
+  MASTER_TILESHEET_PATH,
+  getMasterTilesheetImage,
+  getAtlasRect,
+  getAtlasDataUrl,
+  getAtlasIconSvg,
+  initMasterTilesheetCssVariables,
+  initMasterTilesheetUiIcons,
+  HOUSE_CROPS_ATLAS,
+  TERRAIN_CROPS_ATLAS,
+} from "./data/masterTilesheetData";
 
 // ═══════════════════════════════════════════════════════════════════
 // LAZY PHASER GAME INIT
@@ -580,7 +591,7 @@ const HOUSES: HouseDef[] = [
     id: "house_cottage_01",
     name: "Cottage",
     desc: "Small starter cottage with thatched roof",
-    crop: [89, 50, 215, 204],
+    crop: HOUSE_CROPS_ATLAS.house_cottage_01 || [89, 50, 215, 204],
     nativeW: 215,
     nativeH: 204,
   },
@@ -588,7 +599,7 @@ const HOUSES: HouseDef[] = [
     id: "house_farmhouse_01",
     name: "Farmhouse",
     desc: "Medium farmhouse with porch and chimney",
-    crop: [435, 72, 292, 181],
+    crop: HOUSE_CROPS_ATLAS.house_farmhouse_01 || [435, 72, 292, 181],
     nativeW: 292,
     nativeH: 181,
   },
@@ -596,7 +607,7 @@ const HOUSES: HouseDef[] = [
     id: "house_barn_01",
     name: "Barn",
     desc: "Tall barn with steep pitched roof",
-    crop: [873, 38, 179, 212],
+    crop: HOUSE_CROPS_ATLAS.house_barn_01 || [873, 38, 179, 212],
     nativeW: 179,
     nativeH: 212,
   },
@@ -604,7 +615,7 @@ const HOUSES: HouseDef[] = [
     id: "house_workshop_01",
     name: "Workshop",
     desc: "Wide workshop building with double doors",
-    crop: [1186, 60, 274, 197],
+    crop: HOUSE_CROPS_ATLAS.house_workshop_01 || [1186, 60, 274, 197],
     nativeW: 274,
     nativeH: 197,
   },
@@ -612,7 +623,7 @@ const HOUSES: HouseDef[] = [
     id: "house_tavern_01",
     name: "Tavern",
     desc: "Two-story village tavern with signage",
-    crop: [74, 270, 228, 210],
+    crop: HOUSE_CROPS_ATLAS.house_tavern_01 || [74, 270, 228, 210],
     nativeW: 228,
     nativeH: 210,
   },
@@ -620,7 +631,7 @@ const HOUSES: HouseDef[] = [
     id: "house_shop_01",
     name: "Shop",
     desc: "Wide single-story village shop",
-    crop: [444, 307, 280, 174],
+    crop: HOUSE_CROPS_ATLAS.house_shop_01 || [444, 307, 280, 174],
     nativeW: 280,
     nativeH: 174,
   },
@@ -628,7 +639,7 @@ const HOUSES: HouseDef[] = [
     id: "house_chapel_01",
     name: "Chapel",
     desc: "Small chapel with bell tower",
-    crop: [854, 273, 227, 206],
+    crop: HOUSE_CROPS_ATLAS.house_chapel_01 || [854, 273, 227, 206],
     nativeW: 227,
     nativeH: 206,
   },
@@ -636,7 +647,7 @@ const HOUSES: HouseDef[] = [
     id: "house_stable_01",
     name: "Stable",
     desc: "Low stable building for livestock",
-    crop: [1198, 303, 254, 180],
+    crop: HOUSE_CROPS_ATLAS.house_stable_01 || [1198, 303, 254, 180],
     nativeW: 254,
     nativeH: 180,
   },
@@ -644,7 +655,7 @@ const HOUSES: HouseDef[] = [
     id: "house_warehouse_01",
     name: "Warehouse",
     desc: "Square warehouse with flat front",
-    crop: [80, 490, 208, 212],
+    crop: HOUSE_CROPS_ATLAS.house_warehouse_01 || [80, 490, 208, 212],
     nativeW: 208,
     nativeH: 212,
   },
@@ -652,7 +663,7 @@ const HOUSES: HouseDef[] = [
     id: "house_merchant_01",
     name: "Merchant House",
     desc: "Wide merchant residence with awning",
-    crop: [445, 524, 283, 181],
+    crop: HOUSE_CROPS_ATLAS.house_merchant_01 || [445, 524, 283, 181],
     nativeW: 283,
     nativeH: 181,
   },
@@ -660,7 +671,7 @@ const HOUSES: HouseDef[] = [
     id: "house_blacksmith_01",
     name: "Blacksmith Forge",
     desc: "Tall forge with chimney and anvil",
-    crop: [877, 486, 182, 218],
+    crop: HOUSE_CROPS_ATLAS.house_blacksmith_01 || [877, 486, 182, 218],
     nativeW: 182,
     nativeH: 218,
   },
@@ -668,7 +679,7 @@ const HOUSES: HouseDef[] = [
     id: "house_windmill_01",
     name: "Windmill",
     desc: "Low windmill base with gear housing",
-    crop: [1198, 545, 258, 158],
+    crop: HOUSE_CROPS_ATLAS.house_windmill_01 || [1198, 545, 258, 158],
     nativeW: 258,
     nativeH: 158,
   },
@@ -676,7 +687,7 @@ const HOUSES: HouseDef[] = [
     id: "house_mansion_01",
     name: "Mansion",
     desc: "Large two-story mansion with balcony",
-    crop: [67, 734, 240, 227],
+    crop: HOUSE_CROPS_ATLAS.house_mansion_01 || [67, 734, 240, 227],
     nativeW: 240,
     nativeH: 227,
   },
@@ -684,7 +695,7 @@ const HOUSES: HouseDef[] = [
     id: "house_cabin_01",
     name: "Cabin",
     desc: "Wide rustic cabin with extended roof",
-    crop: [457, 769, 262, 198],
+    crop: HOUSE_CROPS_ATLAS.house_cabin_01 || [457, 769, 262, 198],
     nativeW: 262,
     nativeH: 198,
   },
@@ -692,7 +703,7 @@ const HOUSES: HouseDef[] = [
     id: "house_castle_01",
     name: "Castle Tower",
     desc: "Tall fortified castle tower with battlements",
-    crop: [841, 734, 231, 232],
+    crop: HOUSE_CROPS_ATLAS.house_castle_01 || [841, 734, 231, 232],
     nativeW: 231,
     nativeH: 232,
   },
@@ -700,7 +711,7 @@ const HOUSES: HouseDef[] = [
     id: "house_lighthouse_01",
     name: "Lighthouse",
     desc: "Wide lighthouse base with lantern room",
-    crop: [1212, 787, 261, 181],
+    crop: HOUSE_CROPS_ATLAS.house_lighthouse_01 || [1212, 787, 261, 181],
     nativeW: 261,
     nativeH: 181,
   },
@@ -726,7 +737,7 @@ function drawHouses() {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     };
-    img.src = "/houses.png";
+    img.src = MASTER_TILESHEET_PATH;
   }
 
   // Build house card grid
@@ -832,28 +843,19 @@ function drawHouses() {
       grid.appendChild(card);
     });
   };
-  img.src = "/houses.png";
+  img.src = MASTER_TILESHEET_PATH;
 }
 
 // ═══════════════════════════════════════════════════════════════════
 // TERRAIN & BIOME TAB — real map-based elevation example using only tiles from map.txt
 // ═══════════════════════════════════════════════════════════════════
 
-const TILESET_PATH =
-  "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Tileset/spr_tileset_sunnysideworld_16px.png";
+const TILESET_PATH = MASTER_TILESHEET_PATH;
 
 const TERRAIN_TILE_COORDS: Record<
   string,
   { x: number; y: number; w: number; h: number }
-> = {
-  grass: { x: 16, y: 48, w: 16, h: 16 },
-  grassAlt: { x: 32, y: 48, w: 16, h: 16 },
-  dirt: { x: 16, y: 112, w: 16, h: 16 },
-  sand: { x: 208, y: 48, w: 16, h: 16 },
-  water: { x: 352, y: 112, w: 16, h: 16 },
-  shore: { x: 368, y: 112, w: 16, h: 16 },
-  elevation: { x: 16, y: 64, w: 16, h: 32 },
-};
+> = TERRAIN_CROPS_ATLAS;
 
 const TERRAIN_SAMPLE = [
   "GGGGGGGGGGGGGG",
@@ -2238,11 +2240,7 @@ function survivalGameLoop(now: number) {
       survivalEngine.update(dt);
     }
 
-    // 2. Render World & Entities (Local + Remote Multiplayer Players)
-    // Fix 1: Pass dt so SurvivalRenderer uses Math.exp-based camera smoothing.
     survivalRenderer.render(survivalCanvas, survivalEngine, dt);
-
-    // 3. Update HUD & Radar
     updateSurvivalHUD();
     renderRadarMiniMap();
 
@@ -2281,51 +2279,71 @@ function updateSurvivalHUD() {
   const wt = survivalEngine.worldTime;
 
   // Meters (Pixel Art Sprite Bars) - Compact & Correctly Filled
-  hudHpVal.textContent = `${Math.ceil(p.health)}`;
+  const hpStr = `${Math.ceil(p.health)}`;
+  if (hudHpVal.textContent !== hpStr) hudHpVal.textContent = hpStr;
   const hpRatio = Math.max(0, Math.min(1, p.health / p.maxHealth));
   let hpFrame = Math.round(hpRatio * 6);
   if (p.health > 0 && hpFrame === 0) hpFrame = 1;
   if (p.health < p.maxHealth && hpFrame === 6) hpFrame = 5;
-  if (hudHpImg) hudHpImg.src = `/assets/ui/redbar_0${hpFrame}.png`;
+  if (hudHpImg && (hudHpImg as any)._frame !== hpFrame) {
+    (hudHpImg as any)._frame = hpFrame;
+    const hpDUrl = getAtlasDataUrl(`redbar_0${hpFrame}`) || getAtlasDataUrl(`/assets/ui/redbar_0${hpFrame}.png`);
+    if (hpDUrl) hudHpImg.src = hpDUrl;
+  }
   const hpFill = document.getElementById("hud-hp-fill");
-  if (hpFill) hpFill.style.width = `${Math.round(hpRatio * 100)}%`;
+  const hpFillWidth = `${Math.round(hpRatio * 100)}%`;
+  if (hpFill && hpFill.style.width !== hpFillWidth) hpFill.style.width = hpFillWidth;
 
-  hudHungerVal.textContent = `${Math.ceil(p.hunger)}`;
+  const hungerStr = `${Math.ceil(p.hunger)}`;
+  if (hudHungerVal.textContent !== hungerStr) hudHungerVal.textContent = hungerStr;
   const hungerRatio = Math.max(0, Math.min(1, p.hunger / p.maxHunger));
   let hungerFrame = Math.round(hungerRatio * 6);
   if (p.hunger > 0 && hungerFrame === 0) hungerFrame = 1;
   if (p.hunger < p.maxHunger && hungerFrame === 6) hungerFrame = 5;
-  if (hudHungerImg) hudHungerImg.src = `/assets/ui/greenbar_0${hungerFrame}.png`;
+  if (hudHungerImg && (hudHungerImg as any)._frame !== hungerFrame) {
+    (hudHungerImg as any)._frame = hungerFrame;
+    const hungerDUrl = getAtlasDataUrl(`greenbar_0${hungerFrame}`) || getAtlasDataUrl(`/assets/ui/greenbar_0${hungerFrame}.png`);
+    if (hungerDUrl) hudHungerImg.src = hungerDUrl;
+  }
   const hungerFill = document.getElementById("hud-hunger-fill");
-  if (hungerFill) hungerFill.style.width = `${Math.round(hungerRatio * 100)}%`;
+  const hungerFillWidth = `${Math.round(hungerRatio * 100)}%`;
+  if (hungerFill && hungerFill.style.width !== hungerFillWidth) hungerFill.style.width = hungerFillWidth;
 
-  hudStaminaVal.textContent = `${Math.ceil(p.stamina)}`;
+  const staminaStr = `${Math.ceil(p.stamina)}`;
+  if (hudStaminaVal.textContent !== staminaStr) hudStaminaVal.textContent = staminaStr;
   const staminaRatio = Math.max(0, Math.min(1, p.stamina / p.maxStamina));
   let staminaFrame = Math.round(staminaRatio * 5);
   if (p.stamina > 0 && staminaFrame === 0) staminaFrame = 1;
   if (p.stamina < p.maxStamina && staminaFrame === 5) staminaFrame = 4;
-  if (hudStaminaImg) hudStaminaImg.src = `/assets/ui/bluebar_0${staminaFrame}.png`;
+  if (hudStaminaImg && (hudStaminaImg as any)._frame !== staminaFrame) {
+    (hudStaminaImg as any)._frame = staminaFrame;
+    const staminaDUrl = getAtlasDataUrl(`bluebar_0${staminaFrame}`) || getAtlasDataUrl(`/assets/ui/bluebar_0${staminaFrame}.png`);
+    if (staminaDUrl) hudStaminaImg.src = staminaDUrl;
+  }
   const staminaFill = document.getElementById("hud-stamina-fill");
-  if (staminaFill) staminaFill.style.width = `${Math.round(staminaRatio * 100)}%`;
+  const staminaFillWidth = `${Math.round(staminaRatio * 100)}%`;
+  if (staminaFill && staminaFill.style.width !== staminaFillWidth) staminaFill.style.width = staminaFillWidth;
 
   // World Clock (Translucent Time with AM/PM)
   const minPad = String(wt.minute).padStart(2, "0");
   const isPM = wt.hour >= 12;
   const displayHour = wt.hour % 12 === 0 ? 12 : wt.hour % 12;
   if (hudClockTime) {
-    hudClockTime.textContent = `${String(displayHour).padStart(2, "0")}:${minPad} ${isPM ? "PM" : "AM"}`;
+    const clockStr = `${String(displayHour).padStart(2, "0")}:${minPad} ${isPM ? "PM" : "AM"}`;
+    if (hudClockTime.textContent !== clockStr) hudClockTime.textContent = clockStr;
   }
   const currentRoomCode = (survivalEngine as any)?.roomCode || (networkClient as any)?.roomCode;
   if (hudRoomCodeVal && hudRoomCodeTag) {
     if (currentRoomCode) {
-      hudRoomCodeVal.textContent = currentRoomCode;
+      if (hudRoomCodeVal.textContent !== currentRoomCode) hudRoomCodeVal.textContent = currentRoomCode;
       hudRoomCodeTag.classList.remove("hidden");
     } else {
       hudRoomCodeTag.classList.add("hidden");
     }
   }
   if (hudClockPhase) {
-    hudClockPhase.textContent = `Day ${wt.dayNumber} • ${wt.timeOfDay}`;
+    const phaseStr = `Day ${wt.dayNumber} • ${wt.timeOfDay}`;
+    if (hudClockPhase.textContent !== phaseStr) hudClockPhase.textContent = phaseStr;
   }
 
   // Discovered Villages
@@ -2333,27 +2351,29 @@ function updateSurvivalHUD() {
     const totalDiscovered = survivalEngine.worldManager.villages.filter(
       (v) => v.discovered,
     ).length;
-    hudVillagesCount.textContent = `${totalDiscovered}/4`;
+    const countStr = `${totalDiscovered}/4`;
+    if (hudVillagesCount.textContent !== countStr) hudVillagesCount.textContent = countStr;
   }
 
   if (hudNearestVillage) {
     const nearest = survivalEngine.worldManager.getNearestVillage(p.x, p.y);
     if (nearest) {
       const distMeters = Math.round(nearest.dist);
-      hudNearestVillage.textContent =
+      const villageStr =
         distMeters < 25
           ? `In: ${nearest.village.name}`
           : `Nearest: ${nearest.village.name} (~${distMeters}m)`;
+      if (hudNearestVillage.textContent !== villageStr) hudNearestVillage.textContent = villageStr;
     }
   }
 
-  // Hotbar render
+  // Hotbar render (cached)
   renderHotbar();
 
   // Action Prompt Detection
   updateActionPrompt();
 
-  // Quest Tracker
+  // Quest Tracker (cached)
   renderQuestTracker();
 }
 
@@ -2361,15 +2381,17 @@ function getItemIconHtml(itemKey: ItemId | null): string {
   if (!itemKey) return "";
   const def = ITEM_CATALOG[itemKey];
   if (!def)
-    return `<img src="/assets/ui/basket.png" class="slot-pixel-icon" alt="Item" />`;
-  if (def.spritePath) {
-    return `<img src="${def.spritePath}" class="slot-pixel-icon" alt="${def.name}" draggable="false" />`;
-  }
-  return `<img src="/assets/ui/basket.png" class="slot-pixel-icon" alt="${def.name}" draggable="false" />`;
+    return getAtlasIconSvg("/assets/ui/basket.png", "slot-pixel-icon", "Item");
+  const path = def.spritePath || "/assets/ui/basket.png";
+  return getAtlasIconSvg(path, "slot-pixel-icon", def.name);
 }
 
-function renderHotbar() {
+let lastHotbarHash = "";
+function renderHotbar(force = false) {
   if (!survivalEngine) return;
+  const hash = `${survivalEngine.activeHotbarIndex}:${survivalEngine.hotbar.map((s) => `${s.item || ""}_${s.count}_${s.durability || 0}`).join(",")}`;
+  if (!force && hash === lastHotbarHash) return;
+  lastHotbarHash = hash;
   hotbarSlotsContainer.innerHTML = "";
 
   survivalEngine.hotbar.forEach((slot, idx) => {
@@ -2485,8 +2507,12 @@ function showPrompt(key: string, desc: string) {
   gameActionPrompt.classList.remove("hidden");
 }
 
-function renderQuestTracker() {
+let lastQuestHash = "";
+function renderQuestTracker(force = false) {
   if (!survivalEngine) return;
+  const hash = survivalEngine.quests.map((q) => `${q.id}_${q.completed}_${q.progress || 0}`).join(",");
+  if (!force && hash === lastQuestHash) return;
+  lastQuestHash = hash;
   questListItems.innerHTML = "";
 
   survivalEngine.quests.forEach((q) => {
@@ -2517,8 +2543,12 @@ function renderQuestTracker() {
  * excluded to maintain a crisp, clean architectural and geographic cartographic view.
  * Other players are marked with colored dots clamped to the boundary when off-screen.
  */
-function renderRadarMiniMap() {
+let lastRadarTime = 0;
+function renderRadarMiniMap(force = false) {
   if (!survivalEngine || !radarCanvas) return;
+  const now = performance.now();
+  if (!force && now - lastRadarTime < 100) return;
+  lastRadarTime = now;
   const ctx = radarCanvas.getContext("2d");
   if (!ctx) return;
 
@@ -2902,6 +2932,61 @@ export function triggerPlayerAction(targetX?: number, targetY?: number) {
   executePlayerWorldAction(wx, wy);
 }
 
+export function get3DTargetCoordinates(
+  screenX: number,
+  screenY: number,
+): { targetX: number; targetY: number; targetZ: number } {
+  if (!survivalRenderer || !survivalEngine) {
+    return { targetX: 0, targetY: 0, targetZ: 0 };
+  }
+  const cellSize = survivalRenderer.baseTileSize * survivalRenderer.zoom;
+  const tierH = Math.round(cellSize * 0.5);
+  const halfW = survivalCanvas.width / 2;
+  const halfH = survivalCanvas.height / 2;
+
+  // 1. Raycast through placed 3D blocks (top-down from highest Z, then highest Y)
+  const sortedBlocks = [...survivalEngine.placedBlocks].sort(
+    (a, b) => b.z - a.z || b.y - a.y,
+  );
+  for (const b of sortedBlocks) {
+    const bsx = (b.x - survivalRenderer.cameraX) * cellSize + halfW;
+    const bsy = (b.y - survivalRenderer.cameraY) * cellSize + halfH;
+    const topFaceTopY = bsy - (b.z + 1) * tierH;
+    const topFaceX = bsx;
+
+    // Check Top Face hit -> stack on top (z + 1)
+    if (
+      screenX >= topFaceX &&
+      screenX < topFaceX + cellSize &&
+      screenY >= topFaceTopY &&
+      screenY < topFaceTopY + cellSize
+    ) {
+      return { targetX: b.x, targetY: b.y, targetZ: b.z + 1 };
+    }
+
+    // Check Front South Face hit -> place in front (y + 1, same z)
+    if (
+      screenX >= topFaceX &&
+      screenX < topFaceX + cellSize &&
+      screenY >= topFaceTopY + cellSize &&
+      screenY < topFaceTopY + cellSize + tierH
+    ) {
+      return { targetX: b.x, targetY: b.y + 1, targetZ: b.z };
+    }
+  }
+
+  // 2. Default ground hit
+  const targetX = Math.round(
+    survivalRenderer.cameraX + (screenX - halfW) / cellSize,
+  );
+  const targetY = Math.round(
+    survivalRenderer.cameraY + (screenY - halfH) / cellSize,
+  );
+  const top = survivalEngine.getTopBlock(targetX, targetY);
+  const targetZ = top ? top.z + 1 : 0;
+  return { targetX, targetY, targetZ };
+}
+
 export function executePlayerWorldAction(worldX: number, worldY: number) {
   if (!survivalEngine || !survivalRenderer || survivalEngine.player.isDead) return;
   const activeItem = survivalEngine.getActiveItemSlot()?.item || null;
@@ -2915,10 +3000,9 @@ export function executePlayerWorldAction(worldX: number, worldY: number) {
     survivalEngine.buildPiece.startsWith("block_")
       ? survivalEngine.buildPiece
       : activeItem) as BlockMaterial;
-    const targetX = Math.round(worldX);
-    const targetY = Math.round(worldY);
-    const topBlock = survivalEngine.getTopBlock(targetX, targetY);
-    const targetZ = topBlock ? topBlock.z + 1 : 0;
+    const targetX = survivalEngine.buildPreviewX !== undefined ? survivalEngine.buildPreviewX : Math.round(worldX);
+    const targetY = survivalEngine.buildPreviewY !== undefined ? survivalEngine.buildPreviewY : Math.round(worldY);
+    const targetZ = survivalEngine.buildPreviewZ !== undefined ? survivalEngine.buildPreviewZ : ((survivalEngine.getTopBlock(targetX, targetY)?.z ?? -1) + 1);
 
     const placed = survivalEngine.place3DBlock(
       material,
@@ -3358,19 +3442,19 @@ function initSurvivalInputs() {
           survivalRenderer.cameraY + (screenY - halfH) / cellSize,
         );
 
-        survivalEngine.buildPreviewX = targetX;
-        survivalEngine.buildPreviewY = targetY;
-
         if (is3DBlockPiece) {
-          const topBlock = survivalEngine.getTopBlock(targetX, targetY);
-          const targetZ = topBlock ? topBlock.z + 1 : 0;
-          survivalEngine.buildPreviewZ = targetZ;
+          const coords = get3DTargetCoordinates(screenX, screenY);
+          survivalEngine.buildPreviewX = coords.targetX;
+          survivalEngine.buildPreviewY = coords.targetY;
+          survivalEngine.buildPreviewZ = coords.targetZ;
           survivalEngine.isBuildPreviewValid = survivalEngine.canPlaceBlockAt(
-            targetX,
-            targetY,
-            targetZ,
+            coords.targetX,
+            coords.targetY,
+            coords.targetZ,
           );
         } else {
+          survivalEngine.buildPreviewX = targetX;
+          survivalEngine.buildPreviewY = targetY;
           survivalEngine.buildPreviewZ = 0;
           const tile = survivalEngine.worldManager.getTile(targetX, targetY);
           const previewPiece = survivalEngine.buildPiece;
@@ -3929,13 +4013,7 @@ if (
 } else {
   switchTab("game");
 }
-urlParams.get("tab") ||
-  (window.location.hash ? window.location.hash.replace("#", "") : null);
-if (
-  initialTab &&
-  ["game", "settlement", "houses", "terrain", "assets-map"].includes(initialTab)
-) {
-  switchTab(initialTab as any);
-} else {
-  switchTab("game");
-}
+
+// Initialize master tilesheet 9-slice borders, custom CSS properties, and UI icons
+initMasterTilesheetCssVariables();
+initMasterTilesheetUiIcons();

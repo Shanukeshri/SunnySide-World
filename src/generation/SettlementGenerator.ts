@@ -164,20 +164,22 @@ export {
 };
 
 
-// Exclusively from assets/trees_and_bushes.png (first 5: trees, next 4: bushes)
+// Exclusively from assets/trees_and_bushes.png & decorative animated plants
 export const TREE_ASSET_IDS = [
-  'tree_01',
-  'tree_02',
-  'tree_03',
-  'tree_04',
-  'tree_05',
+  'tree_01', // Giant round green oak tree
+  'tree_02', // Tall slender cypress/birch tree
+  'tree_03', // Broad dense canopy chestnut tree
+  'tree_04', // Orchard apple tree with bright red apples
+  'tree_05', // Golden autumn willow tree
+  'tree_small_01', // Animated flowering dwarf sapling
+  'tree_small_02', // Animated slender ornamental tree
 ];
 
 export const BUSH_ASSET_IDS = [
-  'bush_01',
-  'bush_02', // bush with red berries
-  'bush_03',
-  'bush_04', // bush with red berries
+  'bush_01', // Wild flowering bush with pink blossoms
+  'bush_02', // Ripe red berry bush
+  'bush_03', // Dense green foliage shrub
+  'bush_04', // Bramble red berry hedge
 ];
 
 export const GRASS_TUFT_IDS = [

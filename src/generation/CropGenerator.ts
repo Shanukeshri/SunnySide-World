@@ -44,20 +44,28 @@ export class CropGenerator {
   public generate(): void {
     if (!this.farms || this.farms.length === 0) return;
 
-    for (const farm of this.farms) {
+    for (let fIdx = 0; fIdx < this.farms.length; fIdx++) {
+      const farm = this.farms[fIdx];
       if (farm.cells.length === 0) continue;
 
-      // Decide 1 or 2 regions for this farm
-      const numRegions = 1 + Math.floor(this.rng() * 2); // 1 or 2
+      // The primary village farms (index 0, 1) are dedicated carrot patches matching the user's reference image!
+      const isCarrotFarm = fIdx === 0 || fIdx === 1 || this.rng() < 0.35;
+      const numRegions = isCarrotFarm ? 1 : 1 + Math.floor(this.rng() * 2);
 
-      // Pick random crop types for each region (no duplicates within same farm)
       const shuffled = [...CROP_TYPES].sort(() => this.rng() - 0.5);
-      const regionCrops = shuffled.slice(0, numRegions);
+      const regionCrops = isCarrotFarm ? ['carrot'] : shuffled.slice(0, numRegions);
 
       // Split the farm into regions by dividing along the longer axis
       const splitVertically = farm.w >= farm.h;
 
       for (const cell of farm.cells) {
+        // In the user's reference image, some tilled soil holes are unplanted (~18%), showing the circular mound with dark pit hole!
+        if (this.rng() < 0.18) {
+          cell.cropId = '';
+          cell.stage = 0;
+          continue;
+        }
+
         // Determine which region this cell belongs to
         let regionIndex: number;
         if (numRegions === 1) {
@@ -74,8 +82,10 @@ export class CropGenerator {
         }
 
         const cropType = regionCrops[regionIndex];
-        // Growth stages 0-3 (stage 4-5 are harvest/item icons)
-        const stage = Math.floor(this.rng() * 4);
+        // Growth stages: stage 4 is the fully-grown mature carrot (carrot_04.png) from the reference image.
+        // Stage 4 is dominant (70%), with some stage 3 (18%) and stage 2 (12%)
+        const roll = this.rng();
+        const stage = roll < 0.70 ? 4 : (roll < 0.88 ? 3 : 2);
 
         cell.cropId = `crop_${cropType}_stage_${stage}`;
         cell.stage = stage;

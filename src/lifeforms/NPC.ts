@@ -372,6 +372,15 @@ export class NPC extends LivingEntity {
           if (farmCell) {
             targetX = farmCell.x;
             targetY = farmCell.y;
+            const dist = Math.hypot(this.position.x - targetX, this.position.y - targetY);
+            if (dist <= 2.2) {
+              this.behaviorState = (this.id % 2 === 0 ? "WATERING" : "DIG");
+              this.stateTimer = 3.5 + Math.random() * 2.5;
+              this.direction = farmCell.x >= this.position.x ? "RIGHT" : "LEFT";
+              this.anim.flipX = farmCell.x < this.position.x;
+              this.clearTarget();
+              return;
+            }
           }
         } else if (this.role === "fisher" && worldManager) {
           const waterCell = this.findNearestPond(worldManager);

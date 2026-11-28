@@ -233,7 +233,7 @@ export interface Placed3DBlock {
   material: BlockMaterial;
   x: number; // Integer Grid X
   y: number; // Integer Grid Y
-  z: number; // Vertical Level: 0 = ground tier, 1 = 1st tier, 2 = 2nd tier, etc. (max 4)
+  z: number; // Vertical Level: 0 = ground tier, 1 = 1st tier, 2 = 2nd tier, etc. (multi-tier stacking)
   health: number;
   maxHealth: number;
   shakeTimer?: number;

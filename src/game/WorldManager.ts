@@ -567,9 +567,11 @@ export class WorldManager {
       const wy = startY + t.y;
       const w = t.footprintW || 2;
       const h = t.footprintH || 2;
+      const treeType = t.id || "tree_01";
       this.addResourceToWorld({
         id: this.getResourceId(wx, wy),
         type: "tree",
+        subType: treeType,
         x: wx,
         y: wy,
         w,
@@ -577,7 +579,7 @@ export class WorldManager {
         health: 30,
         maxHealth: 30,
         lootItem: "wood",
-        secondaryLoot: "apple",
+        secondaryLoot: treeType === "tree_04" ? "apple" : "stick",
         isDepleted: false,
       });
     });
@@ -585,17 +587,19 @@ export class WorldManager {
     data.bushes.forEach((b) => {
       const wx = startX + b.x;
       const wy = startY + b.y;
+      const bushType = b.id || "bush_01";
       this.addResourceToWorld({
         id: this.getResourceId(wx, wy),
         type: "bush",
+        subType: bushType,
         x: wx,
         y: wy,
         w: 1,
         h: 1,
         health: 10,
         maxHealth: 10,
-        lootItem: "berries",
-        secondaryLoot: "fiber",
+        lootItem: (bushType === "bush_02" || bushType === "bush_04") ? "berries" : "fiber",
+        secondaryLoot: bushType === "bush_01" ? "seeds" : "stick",
         isDepleted: false,
       });
     });
@@ -972,17 +976,30 @@ export class WorldManager {
           }
           if (!canPlaceTree) continue;
 
+          const treeTypes = [
+            "tree_01", // Oak
+            "tree_02", // Slender birch/cypress
+            "tree_03", // Dense canopy chestnut
+            "tree_04", // Orchard apple tree
+            "tree_05", // Golden autumn willow
+            "tree_small_01", // Animated flowering dwarf tree
+            "tree_small_02", // Animated slender ornamental tree
+          ];
+          const selectedTree = treeTypes[Math.floor(rng() * treeTypes.length)];
+          const isSmall = selectedTree === "tree_small_01" || selectedTree === "tree_small_02";
+
           chunk.resources.push({
             id: this.getResourceId(wx, wy),
             type: "tree",
+            subType: selectedTree,
             x: wx,
             y: wy,
-            w: 2,
-            h: 2,
-            health: 25,
-            maxHealth: 25,
+            w: isSmall ? 1 : 2,
+            h: isSmall ? 1 : 2,
+            health: isSmall ? 18 : 25,
+            maxHealth: isSmall ? 18 : 25,
             lootItem: "wood",
-            secondaryLoot: roll < 0.3 ? "apple" : "stick",
+            secondaryLoot: selectedTree === "tree_04" ? "apple" : (roll < 0.35 ? "stick" : undefined),
             isDepleted: false,
           });
           continue;
@@ -1008,19 +1025,28 @@ export class WorldManager {
           continue;
         }
 
-        // 3. Berry Bushes
+        // 3. Berry Bushes & Wild Flowering Shrubs
         if (roll < treeChance + 0.1) {
+          const bushTypes = [
+            "bush_01", // Flowering with pink blossoms
+            "bush_02", // Red berry bush
+            "bush_03", // Lush green foliage shrub
+            "bush_04", // Red berry hedge
+          ];
+          const selectedBush = bushTypes[Math.floor(rng() * bushTypes.length)];
+
           chunk.resources.push({
             id: this.getResourceId(wx, wy),
             type: "bush",
+            subType: selectedBush,
             x: wx,
             y: wy,
             w: 1,
             h: 1,
             health: 10,
             maxHealth: 10,
-            lootItem: "berries",
-            secondaryLoot: "fiber",
+            lootItem: (selectedBush === "bush_02" || selectedBush === "bush_04") ? "berries" : "fiber",
+            secondaryLoot: selectedBush === "bush_01" ? "seeds" : "stick",
             isDepleted: false,
           });
           continue;

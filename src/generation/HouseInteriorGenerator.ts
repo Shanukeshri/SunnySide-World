@@ -4,6 +4,8 @@
 // multi-room layouts, cellar ladders, furniture, rugs, and attached yards
 // ═══════════════════════════════════════════════════════════════════
 
+import { AUTHENTIC_CROPS_ATLAS } from '../data/masterTilesheetData';
+
 export interface TileCrop {
   x: number;
   y: number;
@@ -95,66 +97,10 @@ export interface HouseGeneratorOptions {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// AUTHENTIC TILESET CROPS (spr_tileset_sunnysideworld_16px.png)
+// AUTHENTIC TILESET CROPS (sourced from master_tilesheet.png)
 // ═══════════════════════════════════════════════════════════════════
 
-export const CROPS = {
-  // Flooring
-  floor_stone:       { x: 160, y: 48,  w: 16, h: 16 }, // Cool grey flagstone
-  floor_stone_alt:   { x: 720, y: 32,  w: 16, h: 16 }, // Chiseled stone pavers
-  floor_wood:        { x: 160, y: 80,  w: 16, h: 16 }, // Vertical amber timber planks
-  floor_parquet:     { x: 16,  y: 96,  w: 16, h: 16 }, // Geometric wood parquet
-  door_mat:          { x: 272, y: 272, w: 16, h: 16 }, // Wooden door threshold mat
-  dirt_path:         { x: 16,  y: 112, w: 16, h: 16 }, // Dirt trail
-  grass:             { x: 16,  y: 32,  w: 16, h: 16 }, // Meadow grass
-
-  // Stone Masonry Walls (Building 01)
-  stone_lip_nw:      { x: 16,  y: 144, w: 16, h: 16 },
-  stone_lip_n:       { x: 32,  y: 144, w: 16, h: 16 },
-  stone_lip_ne:      { x: 80,  y: 144, w: 16, h: 16 },
-  stone_facade_w:    { x: 16,  y: 160, w: 16, h: 16 },
-  stone_facade_solid:{ x: 80,  y: 160, w: 16, h: 16 },
-  stone_facade_win:  { x: 32,  y: 160, w: 16, h: 16 },
-  stone_facade_e:    { x: 48,  y: 160, w: 16, h: 16 },
-  stone_wall_west:   { x: 112, y: 160, w: 16, h: 16 },
-  stone_wall_east:   { x: 96,  y: 160, w: 16, h: 16 },
-  stone_wall_south:  { x: 80,  y: 160, w: 16, h: 16 },
-  stone_corner_sw:   { x: 16,  y: 160, w: 16, h: 16 },
-  stone_corner_se:   { x: 48,  y: 160, w: 16, h: 16 },
-
-  // Timber Log Walls (Building 02)
-  timber_lip_nw:     { x: 16,  y: 240, w: 16, h: 16 },
-  timber_lip_n:      { x: 32,  y: 240, w: 16, h: 16 },
-  timber_lip_ne:     { x: 80,  y: 240, w: 16, h: 16 },
-  timber_facade_w:   { x: 16,  y: 256, w: 16, h: 16 },
-  timber_facade_solid:{ x: 80, y: 256, w: 16, h: 16 },
-  timber_facade_win: { x: 32,  y: 256, w: 16, h: 16 },
-  timber_facade_e:   { x: 48,  y: 256, w: 16, h: 16 },
-  timber_wall_west:  { x: 112, y: 256, w: 16, h: 16 },
-  timber_wall_east:  { x: 96,  y: 256, w: 16, h: 16 },
-  timber_wall_south: { x: 80,  y: 256, w: 16, h: 16 },
-  timber_corner_sw:  { x: 16,  y: 256, w: 16, h: 16 },
-  timber_corner_se:  { x: 48,  y: 256, w: 16, h: 16 },
-
-  // Interior Thin Partition Walls
-  part_vert:         { x: 64,  y: 160, w: 16, h: 16 },
-  part_horiz:        { x: 80,  y: 144, w: 16, h: 16 },
-  part_t_north:      { x: 48,  y: 144, w: 16, h: 16 },
-  part_t_south:      { x: 48,  y: 160, w: 16, h: 16 },
-  part_door_left:    { x: 16,  y: 160, w: 16, h: 16 },
-  part_door_right:   { x: 48,  y: 160, w: 16, h: 16 },
-
-  // Fences & Gates
-  fence_wood_h:      { x: 624, y: 32,  w: 16, h: 16 },
-  fence_wood_v:      { x: 640, y: 48,  w: 16, h: 16 },
-  fence_wood_corner: { x: 640, y: 32,  w: 16, h: 16 },
-  fence_gate:        { x: 624, y: 0,   w: 16, h: 16 },
-
-  // Cellar Dungeon Props
-  ladder_step:       { x: 640, y: 288, w: 16, h: 16 },
-  wall_torch:        { x: 96,  y: 256, w: 16, h: 16 },
-  wall_sconce:       { x: 672, y: 400, w: 16, h: 16 },
-};
+export const CROPS: Record<string, TileCrop> = AUTHENTIC_CROPS_ATLAS;
 
 // Standalone Gamemaker Props
 export const SPRITE_PROPS: Record<string, string> = {

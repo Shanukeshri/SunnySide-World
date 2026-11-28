@@ -1674,7 +1674,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   flex-direction: column;
   gap: 4px;
   border: 6px solid transparent;
-  border-image: url('/assets/cozy_ui/Frames/Frame1_wood.png') 6 fill / 6px stretch;
+  border-image: var(--border-frame-wood, url('/assets/cozy_ui/Frames/Frame1_wood.png')) 6 fill / 6px stretch;
   image-rendering: pixelated;
   padding: 4px 6px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
@@ -1837,7 +1837,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   width: 180px;
   height: 120px;
   border: 8px solid transparent;
-  border-image: url('/assets/cozy_ui/Frames/Frame1_wood.png') 8 fill / 8px stretch;
+  border-image: var(--border-frame-wood, url('/assets/cozy_ui/Frames/Frame1_wood.png')) 8 fill / 8px stretch;
   image-rendering: pixelated;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
   overflow: hidden;
@@ -1868,7 +1868,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   width: 32px;
   height: 32px;
   border: 6px solid transparent;
-  border-image: url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png') 6 fill / 6px stretch;
+  border-image: var(--border-square-btn-wood, url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png')) 6 fill / 6px stretch;
   image-rendering: pixelated;
   background: transparent;
   display: flex;
@@ -1888,7 +1888,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
 .hud-icon-btn:active,
 .hud-icon-btn.active {
   transform: translateY(1px);
-  border-image: url('/assets/cozy_ui/Buttons/Square/IsPressed/SquarePressedButton1_wood.png') 6 fill / 6px stretch;
+  border-image: var(--border-square-btn-wood-pressed, url('/assets/cozy_ui/Buttons/Square/IsPressed/SquarePressedButton1_wood.png')) 6 fill / 6px stretch;
   filter: brightness(0.95);
 }
 
@@ -1924,7 +1924,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   max-height: 260px;
   overflow-y: auto;
   border: 10px solid transparent;
-  border-image: url('/assets/cozy_ui/Containers/WoodenContainers/WoodenContainer4.png') 10 fill / 10px stretch;
+  border-image: var(--border-container-4, url('/assets/cozy_ui/Containers/WoodenContainers/WoodenContainer4.png')) 10 fill / 10px stretch;
   image-rendering: pixelated;
   padding: 6px 8px;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.85);
@@ -2005,7 +2005,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   max-height: 320px;
   overflow-y: auto;
   border: 10px solid transparent;
-  border-image: url('/assets/cozy_ui/Containers/WoodenContainers/WoodenContainer4.png') 10 fill / 10px stretch;
+  border-image: var(--border-container-4, url('/assets/cozy_ui/Containers/WoodenContainers/WoodenContainer4.png')) 10 fill / 10px stretch;
   image-rendering: pixelated;
   padding: 6px 8px;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.85);
@@ -2242,7 +2242,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   align-items: center;
   gap: 2px;
   border: 6px solid transparent;
-  border-image: url('/assets/cozy_ui/Containers/WoodenContainers/WoodenContainer5.png') 6 fill / 6px stretch;
+  border-image: var(--border-container-5, url('/assets/cozy_ui/Containers/WoodenContainers/WoodenContainer5.png')) 6 fill / 6px stretch;
   image-rendering: pixelated;
   padding: 3px 5px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
@@ -2405,7 +2405,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
 
 .survival-modal-box {
   border: 24px solid transparent;
-  border-image: url('/assets/cozy_ui/Modals/WoodenModals/WoodenModal.png') 32 fill / 32px stretch;
+  border-image: var(--border-wooden-modal, url('/assets/cozy_ui/Modals/WoodenModals/WoodenModal.png')) 32 fill / 32px stretch;
   image-rendering: pixelated;
   box-shadow: 0 25px 60px rgba(0, 0, 0, 0.9);
   width: 100%;
@@ -2541,7 +2541,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
 
 .craft-tab-btn {
   border: 6px solid transparent;
-  border-image: url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png') 6 fill / 6px stretch;
+  border-image: var(--border-square-btn-wood, url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png')) 6 fill / 6px stretch;
   image-rendering: pixelated;
   color: #cbd5e1;
   padding: 6px 10px;
@@ -2637,7 +2637,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
 
 .btn-craft {
   border: 6px solid transparent;
-  border-image: url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png') 6 fill / 6px stretch;
+  border-image: var(--border-square-btn-wood, url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png')) 6 fill / 6px stretch;
   color: #fef08a;
   font-family: var(--font-ui);
   font-weight: 700;
@@ -2818,7 +2818,7 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
   font-size: 14px;
   font-weight: 700;
   border: 8px solid transparent;
-  border-image: url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png') 10 fill / 10px stretch;
+  border-image: var(--border-square-btn-wood, url('/assets/cozy_ui/Buttons/Square/SquareButton1_wood.png')) 10 fill / 10px stretch;
   image-rendering: pixelated;
   color: #fef08a;
   cursor: pointer;

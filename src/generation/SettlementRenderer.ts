@@ -9,6 +9,14 @@ import { Player } from '../lifeforms/Player';
 import { HeartParticle } from '../lifeforms/types';
 import { LifeformRenderer } from '../lifeforms/LifeformRenderer';
 import { DetailedHouseRenderer } from './DetailedHouseRenderer';
+import {
+  MASTER_TILESHEET_PATH,
+  getMasterTilesheetImage,
+  getAtlasRect,
+  TILE_CROPS_ATLAS,
+  HOUSE_CROPS_ATLAS,
+  TREE_BUSH_CROPS_ATLAS,
+} from '../data/masterTilesheetData';
 
 export interface RenderOptions {
   cellSize?: number;        // default 24px
@@ -40,10 +48,10 @@ export interface PreparedSettlementScene {
 // ASSET PATHS & CROPS DIRECT FROM map.txt
 // ═══════════════════════════════════════════════════════════════════
 
-const TILESET_PATH = '/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Tileset/spr_tileset_sunnysideworld_16px.png';
-const HOUSES_PATH = '/houses.png';
-const SOIL_PATH = '/assets/tilled_soil.png';
-const TREES_AND_BUSHES_PATH = '/trees_and_bushes.png';
+const TILESET_PATH = MASTER_TILESHEET_PATH;
+const HOUSES_PATH = MASTER_TILESHEET_PATH;
+const SOIL_PATH = MASTER_TILESHEET_PATH;
+const TREES_AND_BUSHES_PATH = MASTER_TILESHEET_PATH;
 
 interface TilesetCrop {
   x: number;
@@ -52,77 +60,9 @@ interface TilesetCrop {
   h: number;
 }
 
-// Pixel-perfect sprite boundaries from assets/trees_and_bushes.png (192x192 image, 3x3 grid with padding)
-// Trees: row 0 (indices 0-2), row 1 (indices 3-4)
-// Bushes: row 1 col 2 (index 5), row 2 (indices 6-8)
-const TREE_BUSH_CROPS: Record<string, TilesetCrop> = {
-  // Trees (first 5 sprites from assets/trees_and_bushes.png)
-  tree_01: { x: 10,  y: 10,  w: 50, h: 57 }, // Round Deciduous Tree (canopy + trunk + shadow)
-  tree_02: { x: 73,  y: 10,  w: 48, h: 57 }, // Pointed-Leaf Oak / Maple Tree (canopy + trunk + shadow)
-  tree_03: { x: 131, y: 11,  w: 51, h: 56 }, // Weeping Willow Tree with trailing vines + shadow
-  tree_04: { x: 10,  y: 75,  w: 49, h: 52 }, // Flowering Tree with vibrant red blossoms + shadow
-  tree_05: { x: 73,  y: 75,  w: 49, h: 52 }, // Tiered Cloud / Pine Canopy Tree + shadow
-  // Bushes (last 4 sprites from assets/trees_and_bushes.png)
-  bush_01: { x: 133, y: 84,  w: 46, h: 42 }, // White Blossom Bush + shadow
-  bush_02: { x: 12,  y: 139, w: 46, h: 42 }, // Red Flower / Berry Bush + shadow
-  bush_03: { x: 72,  y: 138, w: 48, h: 44 }, // Fern / Broadleaf Green Bush + shadow
-  bush_04: { x: 133, y: 135, w: 48, h: 46 }, // Tropical Croton / Red Spike Bush + shadow
-};
-
-const TILESET_CROPS: Record<string, TilesetCrop> = {
-  // Authentic textured grass variants (row 2, columns 1-6, y=32)
-  grass_textured_01:   { x: 16,  y: 32,  w: 16, h: 16 }, // Textured grass with circle patterns (2,1)
-  grass_textured_02:   { x: 32,  y: 32,  w: 16, h: 16 }, // Textured grass with cross speckles (2,2)
-  grass_textured_03:   { x: 48,  y: 32,  w: 16, h: 16 }, // Textured grass with round motif (2,3)
-  grass_textured_04:   { x: 64,  y: 32,  w: 16, h: 16 }, // Textured grass with dark circular patch (2,4)
-  grass_textured_05:   { x: 80,  y: 32,  w: 16, h: 16 }, // Textured grass with clover accent (2,5)
-  grass_textured_06:   { x: 96,  y: 32,  w: 16, h: 16 }, // Textured grass with blossom accent (2,6)
-
-  // Path variants (same dirt trail group row y=112)
-  path_tile_01:        { x: 16,  y: 112, w: 16, h: 16 }, // Primary dirt trail
-  path_tile_02:        { x: 144, y: 112, w: 16, h: 16 }, // Dirt trail with fine pebbles
-  path_tile_04:        { x: 160, y: 112, w: 16, h: 16 }, // Dirt trail with light stones
-  path_tile_05:        { x: 176, y: 112, w: 16, h: 16 }, // Dirt trail with earth grain
-
-  // Ground types
-  dirt_tile_01:        { x: 16,  y: 112, w: 16, h: 16 }, // Rich brown soil
-  sand_tile_01:        { x: 208, y: 48,  w: 16, h: 16 }, // Water-side beach sand
-  stone_tile_01:       { x: 80,  y: 256, w: 16, h: 16 }, // Paved building apron stone
-
-  // Clean Water (pure calm cyan water & diagonal shore corner transition)
-  water_tile_01:       { x: 352, y: 112, w: 16, h: 16 }, // Calm cyan water
-  shore_transition_01: { x: 368, y: 112, w: 16, h: 16 }, // Unidirectional diagonal shore corner transition
-
-  // Wooden Bridges & Piers directly over water
-  bridge_wood_h:       { x: 608, y: 80,  w: 16, h: 16 }, // Horizontal wooden bridge/pier planks
-  bridge_wood_v:       { x: 640, y: 80,  w: 16, h: 16 }, // Vertical wooden bridge/pier planks
-  bridge_wood_edge_s:  { x: 608, y: 96,  w: 16, h: 16 }, // Southern timber edge with stilt post
-
-  // Wooden Fences (from tileset block 0,38 to 4,42)
-  fence_wood_h:         { x: 624, y: 32,  w: 16, h: 16 }, // Horizontal scaling wooden fence rail (2,39)
-  fence_wood_v:         { x: 640, y: 48,  w: 16, h: 16 }, // Vertical wooden fence rail (North-South, 3,40)
-  fence_wood_corner:    { x: 640, y: 32,  w: 16, h: 16 }, // Wooden fence corner tile (2,40)
-  fence_wood_corner_tl: { x: 640, y: 32,  w: 16, h: 16 }, // Top-Left corner (2,40)
-  fence_wood_corner_tr: { x: 640, y: 32,  w: 16, h: 16 }, // Top-Right corner (2,40)
-  fence_wood_corner_bl: { x: 640, y: 32,  w: 16, h: 16 }, // Bottom-Left corner (2,40)
-  fence_wood_corner_br: { x: 640, y: 32,  w: 16, h: 16 }, // Bottom-Right corner (2,40)
-  fence_wood_post:      { x: 640, y: 32,  w: 16, h: 16 }, // Wooden fence corner post (2,40)
-  fence_wood_gate:      { x: 624, y: 0,   w: 16, h: 16 }, // Wooden fence gate / top rail (0,39)
-};
-
-// Standalone house sprite crops from houses.png (native dimensions from map.txt / main.ts)
-const HOUSE_CROPS: Record<string, [number, number, number, number]> = {
-  house_cottage_01:    [89,   50,  215, 204],
-  house_farmhouse_01:  [435,  72,  292, 181],
-  house_barn_01:       [873,  38,  179, 212],
-  house_workshop_01:   [1186, 60,  274, 197],
-  house_tavern_01:     [74,   270, 228, 210],
-  house_shop_01:       [444,  307, 280, 174],
-  house_windmill_01:   [1198, 545, 258, 158],
-  house_mansion_01:    [67,   734, 240, 227],
-  house_cabin_01:      [457,  769, 262, 198],
-  house_castle_01:     [841,  734, 231, 232],
-};
+const TREE_BUSH_CROPS: Record<string, TilesetCrop> = TREE_BUSH_CROPS_ATLAS;
+const TILESET_CROPS: Record<string, TilesetCrop> = TILE_CROPS_ATLAS;
+const HOUSE_CROPS: Record<string, [number, number, number, number]> = HOUSE_CROPS_ATLAS;
 
 // Standalone sprites from Sunnyside asset pack
 interface SpriteDef {
@@ -198,22 +138,13 @@ const SPRITE_DEFS: Record<string, SpriteDef> = {
 
 const imageCache: Map<string, HTMLImageElement> = new Map();
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  if (imageCache.has(src)) {
-    return Promise.resolve(imageCache.get(src)!);
+function loadImage(_src: string): Promise<HTMLImageElement> {
+  const master = getMasterTilesheetImage();
+  if (master && master.complete && master.naturalWidth > 0) {
+    return Promise.resolve(master);
   }
   return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      imageCache.set(src, img);
-      resolve(img);
-    };
-    img.onerror = () => {
-      const fallback = new Image();
-      imageCache.set(src, fallback);
-      resolve(fallback);
-    };
-    img.src = src;
+    master.addEventListener('load', () => resolve(master), { once: true });
   });
 }
 
@@ -223,9 +154,9 @@ function getCropPath(cropId: string): string | null {
   if (parts.length === 2) {
     const name = parts[0];
     const stage = parts[1].padStart(2, '0');
-    return `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/${name}_${stage}.png`;
+    return `/assets/crops/${name}_${stage}.png`;
   }
-  return null;
+  return `/assets/crops/${cropId}_04.png`;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -500,18 +431,24 @@ export async function prepareSettlementScene(
         const dx = c.x * cellSize;
         const dy = c.y * cellSize;
 
-        if (soilImg.width > 0) {
-          // Tile the 16×16 sprite exactly once per cell (no stretch)
-          bgCtx.drawImage(
-            soilImg,
-            0, 0, soilImg.width, soilImg.height,  // source: full 16×16 texture
-            dx, dy, cellSize, cellSize              // dest: one cell
-          );
-        } else {
-          // Fallback to tileset dirt if image hasn't loaded
-          const dirtCrop = TILESET_CROPS['dirt_tile_01'];
-          bgCtx.drawImage(tilesetImg, dirtCrop.x, dirtCrop.y, dirtCrop.w, dirtCrop.h, dx, dy, cellSize, cellSize);
-        }
+        // 1. Warm dirt base
+        const dirtCrop = TILESET_CROPS['dirt_tile_01'] || { x: 16, y: 112, w: 16, h: 16 };
+        bgCtx.drawImage(
+          tilesetImg,
+          dirtCrop.x, dirtCrop.y, dirtCrop.w, dirtCrop.h,
+          dx, dy, cellSize, cellSize
+        );
+
+        // 2. Circular tilled soil mound (soil_04)
+        const soilCrop = getAtlasRect('/assets/crops/soil_04.png') || getAtlasRect('crop_soil_04') || { x: 3087, y: 3220, w: 16, h: 12 };
+        const soilW = cellSize;
+        const soilH = Math.round(cellSize * (12 / 16));
+        const soilY = dy + Math.round(cellSize * (3 / 16));
+        bgCtx.drawImage(
+          tilesetImg,
+          soilCrop.x, soilCrop.y, soilCrop.w, soilCrop.h,
+          dx, soilY, soilW, soilH
+        );
       }
     }
 
@@ -525,16 +462,16 @@ export async function prepareSettlementScene(
         bgCtx.drawImage(tilesetImg, crop.x, crop.y, crop.w, crop.h, dx, dy, cellSize, cellSize);
       } else if (deco.id in SPRITE_DEFS) {
         const def = SPRITE_DEFS[deco.id];
-        const img = imageCache.get(def.path);
-        if (img && img.width > 0) {
+        const rect = getAtlasRect(def.path) || getAtlasRect(deco.id);
+        if (rect) {
           const isLyingSmall = deco.id === 'acorn_deco_01' || deco.id === 'truffle_deco_01' || deco.id.includes('berry');
           const targetDim = isLyingSmall ? cellSize * 0.45 : cellSize * 0.85;
-          const scale = targetDim / Math.max(def.w, def.h);
-          const dw = def.w * scale;
-          const dh = def.h * scale;
+          const scale = targetDim / Math.max(rect.w, rect.h);
+          const dw = rect.w * scale;
+          const dh = rect.h * scale;
           const sx = dx + (cellSize - dw) / 2;
           const sy = dy + (cellSize - dh) / 2;
-          bgCtx.drawImage(img, sx, sy, dw, dh);
+          bgCtx.drawImage(tilesetImg, rect.x, rect.y, rect.w, rect.h, sx, sy, dw, dh);
         }
       }
     }
@@ -577,19 +514,15 @@ export async function prepareSettlementScene(
           ySort: c.y + 0.999, // Rooted in tilled soil cell (occludes entities walking behind or through furrow)
           draw: () => {
             if (!c.cropId) return; // Do not draw if no crop is planted
-
             const path = getCropPath(c.cropId);
-            if (!path) return;
-
-            const cropImg = imageCache.get(path);
-            if (cropImg && cropImg.width > 0) {
-              // Reduced crop scale so crops sit cleanly in their furrow mounds without sticking together
-              const scale = (cellSize / 16) * 0.60;
-              const cw = Math.round(cropImg.width * scale);
-              const ch = Math.round(cropImg.height * scale);
+            const rect = getAtlasRect(c.cropId) || (path ? getAtlasRect(path) : null) || getAtlasRect('crop_carrot_04');
+            if (rect) {
+              const scale = (cellSize / 16) * 1.15;
+              const cw = Math.round(rect.w * scale);
+              const ch = Math.round(rect.h * scale);
               const cx = Math.round(c.x * cellSize + (cellSize - cw) / 2);
-              const cy = Math.round((c.y + 0.82) * cellSize - ch);
-              ctx.drawImage(cropImg, cx, cy, cw, ch);
+              const cy = Math.round((c.y + 0.90) * cellSize - ch);
+              ctx.drawImage(tilesetImg, rect.x, rect.y, rect.w, rect.h, cx, cy, cw, ch);
             }
           },
         });
@@ -611,14 +544,14 @@ export async function prepareSettlementScene(
               );
             } else if (obj.id in SPRITE_DEFS) {
               const def = SPRITE_DEFS[obj.id];
-              const img = imageCache.get(def.path);
-              if (img && img.width > 0) {
-                const scale = cellSize / Math.max(def.w, def.h);
-                const dw = def.w * scale;
-                const dh = def.h * scale;
+              const rect = getAtlasRect(def.path) || getAtlasRect(obj.id);
+              if (rect) {
+                const scale = cellSize / Math.max(rect.w, rect.h);
+                const dw = rect.w * scale;
+                const dh = rect.h * scale;
                 const ddx = obj.x * cellSize + (cellSize - dw) / 2;
                 const ddy = (obj.y + 1) * cellSize - dh;
-                ctx.drawImage(img, ddx, ddy, dw, dh);
+                ctx.drawImage(tilesetImg, rect.x, rect.y, rect.w, rect.h, ddx, ddy, dw, dh);
               }
             }
           },
@@ -632,14 +565,14 @@ export async function prepareSettlementScene(
         ySort: well.y + 1,
         draw: () => {
           const def = SPRITE_DEFS[well.id];
-          const img = imageCache.get(def.path);
-          if (img && img.width > 0) {
-            const scale = cellSize / Math.max(def.w, def.h);
-            const dw = def.w * scale;
-            const dh = def.h * scale;
+          const rect = getAtlasRect(def?.path || well.id) || getAtlasRect('farm_well');
+          if (rect) {
+            const scale = cellSize / Math.max(rect.w, rect.h);
+            const dw = rect.w * scale;
+            const dh = rect.h * scale;
             const dx = well.x * cellSize + (cellSize - dw) / 2;
             const dy = (well.y + 1) * cellSize - dh;
-            ctx.drawImage(img, dx, dy, dw, dh);
+            ctx.drawImage(tilesetImg, rect.x, rect.y, rect.w, rect.h, dx, dy, dw, dh);
           }
         },
       });
