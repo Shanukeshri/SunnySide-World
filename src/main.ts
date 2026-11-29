@@ -1563,6 +1563,11 @@ function handleRemotePlayerAction(action: { sessionId: string; type: string; [ke
     }
   }
   if (!survivalEngine) return;
+  // If the action originated from this local player, skip re-executing it
+  const localId = networkClient?.clientId;
+  if (action.sessionId && (action.sessionId === localId || (survivalEngine.sessionId && action.sessionId === survivalEngine.sessionId) || action.sessionId === "local")) {
+    return;
+  }
   const rp = survivalEngine.remotePlayers.find((p: any) => p.id === action.sessionId);
   if (rp) {
     if (action.type === "jump") {
@@ -1620,8 +1625,10 @@ function handleRemotePlayerAction(action: { sessionId: string; type: string; [ke
     survivalEngine.addPlacedStructure(action.piece, action.x, action.y, true);
   } else if (action.type === "place-3d-block") {
     survivalEngine.place3DBlock(action.material, action.x, action.y, action.z, true);
+    survivalRenderer?.invalidateChunk(action.x, action.y);
   } else if (action.type === "hit-3d-block") {
     survivalEngine.hit3DBlock(action.x, action.y, action.z, action.damage, true);
+    survivalRenderer?.invalidateChunk(action.x, action.y);
   } else if (action.type === "toggle-door") {
     survivalEngine.toggleDoor(action.x, action.y, true);
   } else if (action.type === "spawn-item") {
@@ -1879,6 +1886,7 @@ function joinMultiplayerWorld(snapshot: any) {
 }
 
 function ensureSurvivalGameLoaded() {
+  (window as any).ensureSurvivalGameLoaded = ensureSurvivalGameLoaded;
   if (!isSurvivalInitialized) {
     survivalEngine = new SurvivalEngine(currentSeed);
     (window as any).survivalEngine = survivalEngine;
@@ -1889,6 +1897,9 @@ function ensureSurvivalGameLoaded() {
     survivalRenderer = new SurvivalRenderer();
     (survivalEngine as any).renderer = survivalRenderer;
     (window as any).survivalRenderer = survivalRenderer;
+    survivalEngine.onTileModified = (wx: number, wy: number) => {
+      survivalRenderer?.invalidateChunk(wx, wy);
+    };
     initSurvivalInputs();
     initSurvivalUI();
     resizeSurvivalCanvas();
@@ -2740,12 +2751,6 @@ function renderRadarMiniMap(force = false) {
         ctx.fillRect(ssx, ssy, ssw, ssh);
         ctx.fillStyle = "#0284c7";
         ctx.strokeRect(ssx + 0.5, ssy + 0.5, ssw - 1, ssh - 1);
-      } else if (struct.type === "roof_wood") {
-        ctx.fillStyle = "#92400e";
-        ctx.fillRect(ssx, ssy, ssw, ssh);
-      } else if (struct.type === "roof_terracotta") {
-        ctx.fillStyle = "#dc2626";
-        ctx.fillRect(ssx, ssy, ssw, ssh);
       } else if (struct.type === "wood_floor") {
         ctx.fillStyle = "#b45309";
         ctx.fillRect(ssx, ssy, ssw, ssh);
@@ -3682,8 +3687,6 @@ const BUILD_CATEGORIES: Record<string, { id: string; name: string; icon: string 
     { id: "wood_door", name: "Wooden Door", icon: "🚪" },
     { id: "wood_floor", name: "Hardwood Floor", icon: "🪵" },
     { id: "stone_floor", name: "Flagstone Floor", icon: "🪨" },
-    { id: "roof_wood", name: "Timber Roof", icon: "🏠" },
-    { id: "roof_terracotta", name: "Terracotta Roof", icon: "🏡" },
     { id: "bed", name: "Cozy Bed", icon: "🛏️" },
     { id: "chest", name: "Storage Chest", icon: "📦" },
     { id: "chimney", name: "Stone Chimney", icon: "🧱" },

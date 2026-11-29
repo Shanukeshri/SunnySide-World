@@ -26,7 +26,7 @@ export class EnvironmentDetector {
    */
   private detectJungleClusters(): void {
     this.jungleZones = [];
-    const trees = this.settlementData.trees || [];
+    const trees = this.settlementData?.trees || [];
     if (trees.length === 0) return;
 
     // Spatial binning to find clusters of trees

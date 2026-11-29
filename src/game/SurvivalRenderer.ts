@@ -175,6 +175,25 @@ export const TILE_CROPS: Record<string, CropRect> = {
   cliff_face: { x: 48, y: 64, w: 16, h: 16 },
   cliff_corner_l: { x: 16, y: 64, w: 16, h: 16 },
   cliff_corner_r: { x: 64, y: 64, w: 16, h: 16 },
+
+  // Authentic Sunnyside 3D Cliff & Elevation Autotiling
+  cliff_overhang_s: { x: 80, y: 64, w: 16, h: 16 }, // TID 261: South straight overhang
+  cliff_overhang_sw: { x: 96, y: 64, w: 16, h: 16 }, // TID 262: SW corner overhang
+  cliff_overhang_se: { x: 112, y: 64, w: 16, h: 16 }, // TID 263: SE corner overhang
+  cliff_face_center: { x: 176, y: 64, w: 16, h: 16 }, // TID 267: South cliff face wall
+  cliff_face_variant: { x: 176, y: 48, w: 16, h: 16 }, // TID 203: South cliff face texture variant
+  cliff_face_west: { x: 160, y: 64, w: 16, h: 16 }, // TID 266: West cliff face bevel edge
+  cliff_face_east: { x: 192, y: 64, w: 16, h: 16 }, // TID 268: East cliff face shadow edge
+  cliff_base_sw: { x: 160, y: 80, w: 16, h: 16 }, // TID 330: SW cliff base
+  cliff_base_se: { x: 192, y: 80, w: 16, h: 16 }, // TID 332: SE cliff base
+  cliff_inner_nw: { x: 160, y: 96, w: 16, h: 16 }, // TID 394: Inner NW notch
+  cliff_inner_ne: { x: 192, y: 96, w: 16, h: 16 }, // TID 396: Inner NE notch
+  cliff_grass_n: { x: 64, y: 48, w: 16, h: 16 }, // TID 196: North grass border
+  cliff_grass_nw: { x: 128, y: 48, w: 16, h: 16 }, // TID 200: NW grass corner
+  cliff_grass_ne: { x: 64, y: 64, w: 16, h: 16 }, // TID 260: NE grass corner
+  cliff_grass_w: { x: 80, y: 48, w: 16, h: 16 }, // TID 197: West grass rim
+  cliff_grass_e: { x: 48, y: 64, w: 16, h: 16 }, // TID 259: East grass rim
+  cliff_ladder: { x: 592, y: 32, w: 16, h: 16 }, // TID 165: Wooden cliff ladder
 };
 
 const TREE_BUSH_CROPS: Record<string, CropRect> = {
@@ -447,9 +466,11 @@ export class SurvivalRenderer {
   public isWorldGenMode = false;
   public isMenuMode = false;
 
-  // Smooth camera tracking
+  // Smooth fluid inertial camera tracking
   public cameraX = 22;
   public cameraY = 18;
+  public camVx = 0;
+  public camVy = 0;
 
   // Offscreen terrain chunk cache for locked 60 FPS performance
   private terrainChunkCache = new Map<string, { canvas: HTMLCanvasElement; lastUsed: number }>();
@@ -472,6 +493,8 @@ export class SurvivalRenderer {
   public snapCameraTo(x: number, y: number) {
     this.cameraX = x;
     this.cameraY = y;
+    this.camVx = 0;
+    this.camVy = 0;
   }
 
   constructor() {
@@ -973,6 +996,120 @@ export class SurvivalRenderer {
         }
       }
     }
+
+    // 6. 3D Elevation Cliffs, Overhangs, Side Bevels & Depth Shading
+    for (let ty = startY; ty < startY + chunkSize; ty++) {
+      for (let tx = startX; tx < startX + chunkSize; tx++) {
+        const destX = (tx - startX) * tileSize;
+        const destY = (ty - startY) * tileSize;
+        const tileW = tileSize;
+        const tileH = tileSize;
+
+        const tile = engine.worldManager.getTile(tx, ty);
+        const curElev = tile.elevation || 1;
+
+        const nTile = engine.worldManager.getTile(tx, ty - 1);
+        const sTile = engine.worldManager.getTile(tx, ty + 1);
+        const wTile = engine.worldManager.getTile(tx - 1, ty);
+        const eTile = engine.worldManager.getTile(tx + 1, ty);
+
+        const nElev = nTile.elevation || 1;
+        const sElev = sTile.elevation || 1;
+        const wElev = wTile.elevation || 1;
+        const eElev = eTile.elevation || 1;
+
+        // A. Vertical 3D Cliff Face (Lower tile facing North toward high tile receives vertical cliff wall face)
+        if (nElev > curElev) {
+          const nwTile = engine.worldManager.getTile(tx - 1, ty - 1);
+          const neTile = engine.worldManager.getTile(tx + 1, ty - 1);
+          const nwElev = nwTile.elevation || 1;
+          const neElev = neTile.elevation || 1;
+
+          let faceCrop = ((tx + ty) % 2 === 0) ? TILE_CROPS["cliff_face_center"] : TILE_CROPS["cliff_face_variant"];
+          if (nwElev <= curElev && wElev <= curElev) {
+            faceCrop = TILE_CROPS["cliff_face_west"];
+          } else if (neElev <= curElev && eElev <= curElev) {
+            faceCrop = TILE_CROPS["cliff_face_east"];
+          }
+          ctx.drawImage(this.tilesetImg, faceCrop.x, faceCrop.y, faceCrop.w, faceCrop.h, destX, destY, tileW, tileH);
+
+          // Subtle ground contact shadow along base of cliff
+          ctx.fillStyle = "rgba(10, 18, 12, 0.32)";
+          ctx.fillRect(destX, destY + tileH - 2, tileW, 2);
+        }
+
+        // B. Southern Overhang Rim on elevated tile
+        if (curElev > sElev) {
+          const swTile = engine.worldManager.getTile(tx - 1, ty + 1);
+          const seTile = engine.worldManager.getTile(tx + 1, ty + 1);
+          const swElev = swTile.elevation || 1;
+          const seElev = seTile.elevation || 1;
+
+          let overhangCrop = TILE_CROPS["cliff_overhang_s"];
+          if (curElev > wElev && sElev === swElev) {
+            overhangCrop = TILE_CROPS["cliff_overhang_sw"];
+          } else if (curElev > eElev && sElev === seElev) {
+            overhangCrop = TILE_CROPS["cliff_overhang_se"];
+          }
+          ctx.drawImage(this.tilesetImg, overhangCrop.x, overhangCrop.y, overhangCrop.w, overhangCrop.h, destX, destY, tileW, tileH);
+        }
+
+        // C. Shadow Boundary toward the side away from the camera angle (North / away from screen)
+        // When higher terrain drops to lower terrain towards the North, the wall is hidden from camera view:
+        // Lower tile receives only the shadow boundary cast by the elevated tier to its South.
+        if (sElev > curElev) {
+          const elevDiff = sElev - curElev;
+          const shadowH = Math.max(3, Math.min(tileH * 0.45, 3 + elevDiff * 2));
+          const grad = ctx.createLinearGradient(destX, destY + tileH - shadowH, destX, destY + tileH);
+          grad.addColorStop(0, "rgba(8, 18, 12, 0.0)");
+          grad.addColorStop(0.5, "rgba(8, 18, 12, 0.18)");
+          grad.addColorStop(1, "rgba(8, 18, 12, 0.42)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(destX, destY + tileH - shadowH, tileW, shadowH);
+
+          // Crisp contact boundary line where elevation drops
+          ctx.fillStyle = "rgba(6, 14, 10, 0.50)";
+          ctx.fillRect(destX, destY + tileH - 1, tileW, 1);
+        }
+
+        // Ambient contact shadow along West / East elevation transitions
+        if (wElev > curElev) {
+          const shadowW = 3;
+          const gradW = ctx.createLinearGradient(destX, destY, destX + shadowW, destY);
+          gradW.addColorStop(0, "rgba(8, 18, 12, 0.32)");
+          gradW.addColorStop(1, "rgba(8, 18, 12, 0.0)");
+          ctx.fillStyle = gradW;
+          ctx.fillRect(destX, destY, shadowW, tileH);
+        }
+        if (eElev > curElev) {
+          const shadowW = 3;
+          const gradE = ctx.createLinearGradient(destX + tileW - shadowW, destY, destX + tileW, destY);
+          gradE.addColorStop(0, "rgba(8, 18, 12, 0.0)");
+          gradE.addColorStop(1, "rgba(8, 18, 12, 0.28)");
+          ctx.fillStyle = gradE;
+          ctx.fillRect(destX + tileW - shadowW, destY, shadowW, tileH);
+        }
+
+        // D. Elevation ambient sunlight tint for higher tiers
+        if (curElev === 2) {
+          ctx.fillStyle = "rgba(255, 245, 220, 0.05)";
+          ctx.fillRect(destX, destY, tileW, tileH);
+        } else if (curElev >= 3) {
+          ctx.fillStyle = "rgba(255, 245, 220, 0.10)";
+          ctx.fillRect(destX, destY, tileW, tileH);
+        }
+      }
+    }
+  }
+
+  public invalidateChunk(wx: number, wy: number) {
+    const cx = Math.floor(wx / CHUNK_SIZE);
+    const cy = Math.floor(wy / CHUNK_SIZE);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        this.terrainChunkCache.delete(`${cx + dx},${cy + dy}`);
+      }
+    }
   }
 
   /**
@@ -999,16 +1136,38 @@ export class SurvivalRenderer {
       const pred = (engine as any).networkPrediction;
       const targetCamX = pred ? pred.predictedX : engine.player.x;
       const targetCamY = pred ? pred.predictedY : engine.player.y;
-      const dist = Math.hypot(targetCamX - this.cameraX, targetCamY - this.cameraY);
-      if (dist > 6) {
+      const dx = targetCamX - this.cameraX;
+      const dy = targetCamY - this.cameraY;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 30) {
+        // Hard snap only on map change / extreme teleports
         this.cameraX = targetCamX;
         this.cameraY = targetCamY;
-      } else {
-        const smoothing = 1 - Math.exp(-16 * dt);
-        this.cameraX += (targetCamX - this.cameraX) * smoothing;
-        this.cameraY += (targetCamY - this.cameraY) * smoothing;
-        if (Math.abs(targetCamX - this.cameraX) < 0.001) this.cameraX = targetCamX;
-        if (Math.abs(targetCamY - this.cameraY) < 0.001) this.cameraY = targetCamY;
+        this.camVx = 0;
+        this.camVy = 0;
+      } else if (dist > 0.0001) {
+        // Fluid inertial cohesion:
+        // Attraction force increases non-linearly with distance (speeding up when farther away)
+        const pullFactor = 5.0 + Math.pow(dist, 1.4) * 6.5;
+        const ax = dx * pullFactor;
+        const ay = dy * pullFactor;
+
+        // Damped integration for buttery smooth glide without oscillation
+        const damping = Math.exp(-8.5 * dt);
+        this.camVx = (this.camVx + ax * dt) * damping;
+        this.camVy = (this.camVy + ay * dt) * damping;
+
+        this.cameraX += this.camVx * dt;
+        this.cameraY += this.camVy * dt;
+
+        // Prevent micro-drift when settled
+        if (dist < 0.005 && Math.hypot(this.camVx, this.camVy) < 0.01) {
+          this.cameraX = targetCamX;
+          this.cameraY = targetCamY;
+          this.camVx = 0;
+          this.camVy = 0;
+        }
       }
     }
 
@@ -1565,54 +1724,7 @@ export class SurvivalRenderer {
         });
       }
 
-      // 6.1d Village Growing Crops
-      for (const farm of village.data.farms) {
-        for (const cell of farm.cells) {
-          const wx = village.gridX + cell.x;
-          const wy = village.gridY + cell.y;
-          if (
-            wx < minTileX - 1 ||
-            wx > maxTileX + 1 ||
-            wy < minTileY - 1 ||
-            wy > maxTileY + 1
-          )
-            continue;
-
-          if (!cell.cropId) continue;
-
-          // Check if crop resource node exists and is depleted
-          const cropRes = engine.worldManager.getResourceAt(
-            wx + 0.5,
-            wy + 0.5,
-            0.8,
-          );
-          if (cropRes && cropRes.isDepleted) continue;
-
-          // Render Crop if not depleted and crop is planted
-          if (cell.cropId) {
-            depthList.push({
-              yOrder: wy + 0.95,
-              draw: () => {
-                const screen = worldToScreen(wx, wy);
-                const cropImg = this.getCropImage(cell.cropId!);
-                
-                if (cropImg) {
-                  // Sized and positioned to sit nestled inside the circular soil_04.png mound
-                  const cropW = Math.round(cellSize * (10 / 16) * 1.15);
-                  const cropH = Math.round(cellSize * (13 / 16) * 1.15);
-                  ctx.drawImage(
-                    cropImg,
-                    screen.sx + Math.round((cellSize - cropW) / 2),
-                    screen.sy + Math.round(cellSize * 0.90 - cropH),
-                    cropW,
-                    cropH,
-                  );
-                }
-              },
-            });
-          }
-        }
-      }
+      // 6.1d Village Growing Crops (handled via Layer 6.2 Chunk Resources to prevent duplicate render calls)
     }
 
     // 6.2 Natural Trees, Rocks, Bushes from World Chunks
@@ -1814,6 +1926,12 @@ export class SurvivalRenderer {
                   ctx.restore();
                 }
               } else if (res.type === "crop") {
+                // If this crop is on an elevated 3D block (e.g. block_farmland),
+                // render3DBlock renders it on the elevated top face of the block.
+                // Do NOT render at ground level to avoid double-rendering phantom crops below the block!
+                if (engine.getTopBlock && engine.getTopBlock(res.x, res.y)) {
+                  return;
+                }
                 // Only render if we can resolve the actual crop image
                 // (crop resource nodes are only created for cells with cropId)
                 let farmCropId = '';
@@ -1829,15 +1947,21 @@ export class SurvivalRenderer {
                   }
                   if (farmCropId) break;
                 }
-                if (farmCropId) {
-                  const cropImg = this.getCropImage(farmCropId);
+                const finalCropId = farmCropId || (res.lootItem ? String(res.lootItem) : 'carrot');
+                if (finalCropId) {
+                  const cropImg = this.getCropImage(finalCropId);
                   if (cropImg) {
-                    const cropW = Math.round(cellSize * (10 / 16) * 1.15);
-                    const cropH = Math.round(cellSize * (13 / 16) * 1.15);
+                    // Native pixel aspect crop sizing with clear vertical breathing room
+                    const nw = cropImg.naturalWidth || 10;
+                    const nh = cropImg.naturalHeight || 13;
+                    const cropW = Math.round(cellSize * (nw / 16));
+                    const cropH = Math.round(cellSize * (nh / 16));
+                    // Align plant bottom ending into the hole (9.0/16 of cell)
+                    const cropBottomY = screen.sy + Math.round(cellSize * (9.0 / 16));
                     ctx.drawImage(
                       cropImg,
                       screen.sx + Math.round((cellSize - cropW) / 2),
-                      screen.sy + Math.round(cellSize * 0.90 - cropH),
+                      cropBottomY - cropH,
                       cropW,
                       cropH,
                     );
@@ -2105,30 +2229,6 @@ export class SurvivalRenderer {
               ctx.fillStyle = "#fef08a";
               ctx.textAlign = "center";
               ctx.fillText(struct.isOpen ? "[E] Close Gate" : "[E] Open Gate", screen.sx + 34, screen.sy - 8);
-            }
-          } else if (struct.type === "roof_wood" || struct.type === "roof_terracotta") {
-            const rx = screen.sx - cellSize * 0.1;
-            const ry = screen.sy - cellSize * 0.25;
-            const rw = cellSize * 1.2;
-            const rh = cellSize * 1.2;
-            if (struct.type === "roof_terracotta") {
-              ctx.fillStyle = "#dc2626";
-              ctx.fillRect(rx, ry, rw, rh);
-              ctx.fillStyle = "#f87171";
-              for (let r = 0; r < 3; r++) {
-                ctx.fillRect(rx, ry + r * (rh / 3), rw, 3);
-              }
-              ctx.fillStyle = "#991b1b";
-              ctx.fillRect(rx, ry + rh - 4, rw, 4);
-            } else {
-              ctx.fillStyle = "#854117";
-              ctx.fillRect(rx, ry, rw, rh);
-              ctx.fillStyle = "#a16207";
-              for (let r = 0; r < 3; r++) {
-                ctx.fillRect(rx, ry + r * (rh / 3), rw, 2.5);
-              }
-              ctx.fillStyle = "#54260a";
-              ctx.fillRect(rx, ry + rh - 4, rw, 4);
             }
           } else if (struct.type === "water_well") {
             const wellSize = cellSize * 1.3;
@@ -2449,6 +2549,7 @@ export class SurvivalRenderer {
 
     // 6.35 Placeable 3D Volumetric Blocks (Multi-Tier Stacking)
     for (const block of engine.placedBlocks) {
+      if (block.isNatural) continue;
       depthList.push({
         yOrder: block.y + 0.9 + block.z * 0.05,
         draw: () => {
@@ -2754,7 +2855,7 @@ export class SurvivalRenderer {
         }
 
         const isSwinging = p.swingTimer > 0;
-        const tierH = Math.round(cellSize * 0.5);
+        const tierH = Math.round(cellSize * 0.85);
         const surfaceZ = engine.getSurfaceZAt ? engine.getSurfaceZAt(p.x, p.y) : 0;
         const pZ = p.z || 0;
         const airHeight = Math.max(0, pZ - surfaceZ);
@@ -2901,7 +3002,7 @@ export class SurvivalRenderer {
           yOrder: rp.y + 0.92 + (rp.z || 0) * 0.05,
           draw: () => {
             const screen = worldToScreen(rp.x, rp.y);
-            const tierH = Math.round(cellSize * 0.5);
+            const tierH = Math.round(cellSize * 0.85);
             const rpSurfaceZ = engine.getSurfaceZAt ? engine.getSurfaceZAt(rp.x, rp.y) : 0;
             const rpZ = rp.z !== undefined ? rp.z : rpSurfaceZ;
             const rpAirHeight = Math.max(0, rpZ - rpSurfaceZ);
@@ -3294,7 +3395,7 @@ export class SurvivalRenderer {
       ctx.save();
       if (is3D) {
         const W = cellSize;
-        const tierH = Math.round(W * 0.5);
+        const tierH = Math.round(W * 0.85);
         const topFaceX = screen.sx;
         const topFaceTopY = screen.sy - (z + 1) * tierH;
         const topFaceH = W;
@@ -3347,7 +3448,7 @@ export class SurvivalRenderer {
     }
 
     // ── LAYER 9b: PERSISTENT WORLD-SPACE CLOUD OVERLAY (Always active, independent of player) ──
-    {
+    if (!(this as any).disableClouds) {
       ctx.save();
       const worldSec = Date.now() / 1000;
       // Gentle wind vector in world space: drifts west to east, slightly south
@@ -3356,65 +3457,149 @@ export class SurvivalRenderer {
       const windWorldX = worldSec * windVx;
       const windWorldY = worldSec * windVy;
 
-      const CELL_W = 40;
-      const CELL_H = 32;
+      const CELL_W = 28;
+      const CELL_H = 22;
 
-      // Pure white translucent clouds across all times of day (clean atmospheric canopy, zero ground shadows)
-      const cloudCenterColor = "rgba(255, 255, 255, 0.20)";
-      const cloudMidColor = "rgba(255, 255, 255, 0.10)";
-      const cloudEdgeColor = "rgba(255, 255, 255, 0.0)";
+      const minGX = Math.floor((minTileX - 45 - windWorldX) / CELL_W);
+      const maxGX = Math.ceil((maxTileX + 45 - windWorldX) / CELL_W);
+      const minGY = Math.floor((minTileY - 45 - windWorldY) / CELL_H);
+      const maxGY = Math.ceil((maxTileY + 45 - windWorldY) / CELL_H);
 
-      const minGX = Math.floor((minTileX - 55 - windWorldX) / CELL_W);
-      const maxGX = Math.ceil((maxTileX + 55 - windWorldX) / CELL_W);
-      const minGY = Math.floor((minTileY - 55 - windWorldY) / CELL_H);
-      const maxGY = Math.ceil((maxTileY + 55 - windWorldY) / CELL_H);
-
-      // Cumulus puff cluster layout offsets
-      const puffs = [
-        { ox: 0, oy: 0, rMult: 1.0 },
-        { ox: -0.7, oy: 0.15, rMult: 0.72 },
-        { ox: 0.8, oy: 0.1, rMult: 0.8 },
-        { ox: -0.25, oy: -0.38, rMult: 0.68 },
-        { ox: 1.45, oy: 0.22, rMult: 0.58 },
+      // Stylized cumulus cloud archetype formations (matching reference art)
+      const cloudShapes = [
+        // Type 0: Classic 7-puff cumulus formation
+        [
+          { ox: 0, oy: 0, rMult: 1.0, isTop: true },
+          { ox: -0.78, oy: 0.16, rMult: 0.78, isTop: true },
+          { ox: 0.80, oy: 0.12, rMult: 0.84, isTop: true },
+          { ox: -1.45, oy: 0.30, rMult: 0.58, isTop: false },
+          { ox: 1.50, oy: 0.24, rMult: 0.62, isTop: false },
+          { ox: -0.42, oy: -0.48, rMult: 0.72, isTop: true },
+          { ox: 0.44, oy: -0.42, rMult: 0.75, isTop: true },
+        ],
+        // Type 1: Stretched billowing cloud with trailing baby puff
+        [
+          { ox: 0, oy: 0, rMult: 0.95, isTop: true },
+          { ox: -0.85, oy: 0.12, rMult: 0.75, isTop: true },
+          { ox: 0.82, oy: 0.10, rMult: 0.80, isTop: true },
+          { ox: 1.62, oy: 0.20, rMult: 0.55, isTop: false },
+          { ox: -1.55, oy: 0.22, rMult: 0.52, isTop: false },
+          { ox: -0.32, oy: -0.44, rMult: 0.68, isTop: true },
+          { ox: 0.38, oy: -0.40, rMult: 0.72, isTop: true },
+          { ox: 2.25, oy: 0.10, rMult: 0.34, isTop: true }, // drifting trailing wisp
+        ],
+        // Type 2: Tall puffy summer cumulus
+        [
+          { ox: 0, oy: 0.10, rMult: 1.05, isTop: false },
+          { ox: -0.72, oy: 0.20, rMult: 0.76, isTop: false },
+          { ox: 0.74, oy: 0.18, rMult: 0.78, isTop: false },
+          { ox: -0.30, oy: -0.50, rMult: 0.82, isTop: true },
+          { ox: 0.32, oy: -0.45, rMult: 0.85, isTop: true },
+          { ox: 0.0, oy: -0.82, rMult: 0.65, isTop: true },
+          { ox: -1.35, oy: 0.32, rMult: 0.48, isTop: false },
+        ],
       ];
 
       for (let gy = minGY; gy <= maxGY; gy++) {
         for (let gx = minGX; gx <= maxGX; gx++) {
           const n = Math.sin(gx * 127.1 + gy * 311.7) * 43758.5453123;
           const rand = n - Math.floor(n);
-          if (rand < 0.42) continue; // Balanced spacing: slightly less clustered
+          if (rand < 0.28) continue; // Natural atmospheric distribution
 
           const n2 = Math.sin(gx * 269.5 + gy * 183.3) * 43758.5453123;
           const rand2 = n2 - Math.floor(n2);
           const n3 = Math.sin(gx * 419.2 + gy * 371.9) * 43758.5453123;
           const rand3 = n3 - Math.floor(n3);
 
-          const cloudWx = gx * CELL_W + windWorldX + (rand2 * 18 - 9);
-          const cloudWy = gy * CELL_H + windWorldY + (rand3 * 14 - 7);
+          const cloudWx = gx * CELL_W + windWorldX + (rand2 * 16 - 8);
+          const cloudWy = gy * CELL_H + windWorldY + (rand3 * 12 - 6);
           const screen = worldToScreen(cloudWx, cloudWy);
 
-          // Bigger, majestic clouds (scaled up from 2.8-4.6 to 4.8-8.0)
-          const baseRadius = cellSize * (4.8 + rand * 3.2);
+          // 2x in width and 2x in height (scaled from 1.2+rand*0.9 to 2.4+rand*1.8)
+          const baseRadius = cellSize * (2.4 + rand * 1.8);
+          const shapeIdx = Math.floor(rand2 * cloudShapes.length) % cloudShapes.length;
+          const puffs = cloudShapes[shapeIdx];
 
-          // Translucent Sky Cloud Body (Shadows completely removed as requested)
-          for (const puff of puffs) {
-            const px = screen.sx + puff.ox * baseRadius;
-            const py = screen.sy + puff.oy * baseRadius;
-            const pr = puff.rMult * baseRadius;
-
-            if (px + pr < -50 || px - pr > canvas.width + 50 || py + pr < -50 || py - pr > canvas.height + 50) {
-              continue;
-            }
-
-            const cGrad = ctx.createRadialGradient(px, py, pr * 0.12, px, py, pr);
-            cGrad.addColorStop(0, cloudCenterColor);
-            cGrad.addColorStop(0.68, cloudMidColor);
-            cGrad.addColorStop(1, cloudEdgeColor);
-            ctx.fillStyle = cGrad;
-            ctx.beginPath();
-            ctx.arc(px, py, pr, 0, Math.PI * 2);
-            ctx.fill();
+          // Boundary cull
+          const approxBound = baseRadius * 2.8;
+          if (
+            screen.sx + approxBound < -50 ||
+            screen.sx - approxBound > canvas.width + 50 ||
+            screen.sy + approxBound < -50 ||
+            screen.sy - approxBound > canvas.height + 50
+          ) {
+            continue;
           }
+
+          // Translucent composite: world and player are visible through the cloud!
+          ctx.save();
+          ctx.globalAlpha = 0.42;
+
+          // 1. Lower Shadow Underside (cool sky-blue shadow rim on bottom)
+          const shadowDy = Math.max(5, baseRadius * 0.15);
+          const shadowDx = Math.max(2.5, baseRadius * 0.04);
+          ctx.fillStyle = "#8dc5f0";
+          ctx.beginPath();
+          for (const p of puffs) {
+            const px = screen.sx + p.ox * baseRadius + shadowDx;
+            const py = screen.sy + p.oy * baseRadius + shadowDy;
+            const pr = p.rMult * baseRadius + Math.max(2, baseRadius * 0.05);
+            ctx.moveTo(px + pr, py);
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          // 2. Crisp White Cumulus Body (Unified solid shape)
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          for (const p of puffs) {
+            const px = screen.sx + p.ox * baseRadius;
+            const py = screen.sy + p.oy * baseRadius;
+            const pr = p.rMult * baseRadius;
+            ctx.moveTo(px + pr, py);
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          // 3. Volumetric Highlights (Soft sunny crests clipped to cloud body)
+          ctx.save();
+          ctx.beginPath();
+          for (const p of puffs) {
+            const px = screen.sx + p.ox * baseRadius;
+            const py = screen.sy + p.oy * baseRadius;
+            const pr = p.rMult * baseRadius;
+            ctx.moveTo(px + pr, py);
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+          }
+          ctx.clip();
+
+          // Puffy volumetric highlights inside each lobe
+          ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.beginPath();
+          for (const p of puffs) {
+            const hx = screen.sx + p.ox * baseRadius - p.rMult * baseRadius * 0.12;
+            const hy = screen.sy + p.oy * baseRadius - p.rMult * baseRadius * 0.22;
+            const hr = p.rMult * baseRadius * 0.68;
+            ctx.moveTo(hx + hr, hy);
+            ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          // Extra bright upper crest on top-facing puffs
+          ctx.fillStyle = "rgba(255, 255, 255, 0.50)";
+          ctx.beginPath();
+          for (const p of puffs) {
+            if (!p.isTop) continue;
+            const hx = screen.sx + p.ox * baseRadius - p.rMult * baseRadius * 0.15;
+            const hy = screen.sy + p.oy * baseRadius - p.rMult * baseRadius * 0.32;
+            const hr = p.rMult * baseRadius * 0.45;
+            ctx.moveTo(hx + hr, hy);
+            ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          ctx.restore(); // restore clip
+          ctx.restore(); // restore globalAlpha
         }
       }
       ctx.restore();
@@ -3760,9 +3945,17 @@ export class SurvivalRenderer {
     const sx = rawScreen.sx + shakeOffset;
     const sy = rawScreen.sy;
 
+    const isTestBlock = block.material === "block_test" || (block as any).opacity !== undefined;
+    const blockOpacity = (block as any).opacity !== undefined ? (block as any).opacity : (block.material === "block_test" ? 0.5 : 1.0);
+
+    if (blockOpacity < 1.0) {
+      ctx.save();
+      ctx.globalAlpha = blockOpacity;
+    }
+
     const W = cellSize;
-    // Consistent 2.5D tier vertical height increment (proportional to cell size)
-    const tierH = Math.round(W * 0.5);
+    // Consistent 2.5D tier vertical height increment (scaled to match player character visual height)
+    const tierH = Math.round(W * 0.85);
 
     // Top face is an oblique square (W x W) elevated by (z + 1) * tierH above ground tile (sx, sy)
     const topFaceTopY = sy - (block.z + 1) * tierH;
@@ -3778,23 +3971,14 @@ export class SurvivalRenderer {
     const hasNorth = !!engine.getBlockAt(block.x, block.y - 1, block.z);
     const hasSouth = !!engine.getBlockAt(block.x, block.y + 1, block.z);
     const hasBlockAbove = !!engine.getBlockAt(block.x, block.y, block.z + 1);
+    const faceW = W + (hasEast ? 1 : 0); // eliminate 1px subpixel seams between joined wall blocks
 
     // ── 0. GROUND CONTACT SHADOW & HEIGHT-AWARE CAST SHADOW ──
     if (block.z === 0 && !hasSouth) {
-      // Ground contact shadow at base of tier 0
+      // Subtle ground contact ambient line along base of front face
       ctx.save();
-      ctx.fillStyle = "rgba(10, 18, 12, 0.40)";
-      ctx.beginPath();
-      ctx.ellipse(
-        sx + W / 2,
-        groundBottomY - 1,
-        W * 0.52,
-        Math.max(3, Math.round(tierH * 0.22)),
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+      ctx.fillRect(sx, groundBottomY - 1, faceW, 2);
       ctx.restore();
     }
 
@@ -3820,131 +4004,277 @@ export class SurvivalRenderer {
       const faceH = tierH + 1; // 1px overlap with block below
 
       switch (block.material) {
-      case "block_stone": {
-        // Medium granite tone
-        ctx.fillStyle = "#475569";
-        ctx.fillRect(sx, faceTopY, faceW, faceH);
-
-        // Course mortar lines
-        ctx.strokeStyle = "#1e293b";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.5));
-        ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.5));
-        ctx.stroke();
-
-        // Staggered vertical masonry joints
-        const jOffset = (block.x % 2 === 0) ? 0.35 : 0.65;
-        ctx.beginPath();
-        ctx.moveTo(sx + Math.round(faceW * jOffset), faceTopY);
-        ctx.lineTo(sx + Math.round(faceW * jOffset), faceTopY + Math.round(faceH * 0.5));
-        ctx.moveTo(sx + Math.round(faceW * (1 - jOffset)), faceTopY + Math.round(faceH * 0.5));
-        ctx.lineTo(sx + Math.round(faceW * (1 - jOffset)), faceBottomY);
-        ctx.stroke();
-
-        // Chipped granite texture dots
-        ctx.fillStyle = "#334155";
-        ctx.fillRect(sx + Math.round(faceW * 0.2), faceTopY + Math.round(faceH * 0.3), 2, 2);
-        ctx.fillRect(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.7), 2, 2);
-        break;
+        case "block_grass": {
+          if (this.tilesetImg && this.tilesetImg.complete) {
+            const fc = TILE_CROPS["cliff_face_center"];
+            ctx.drawImage(this.tilesetImg, fc.x, fc.y, fc.w, fc.h, sx, faceTopY, faceW, faceH);
+            const oc = TILE_CROPS["cliff_overhang_s"];
+            ctx.drawImage(this.tilesetImg, oc.x, oc.y, oc.w, oc.h, sx, faceTopY - Math.round(faceH * 0.25), faceW, Math.round(faceH * 0.55));
+          } else {
+            ctx.fillStyle = "#b76145";
+            ctx.fillRect(sx, faceTopY, faceW, faceH);
+            ctx.fillStyle = "#a8543a";
+            ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.5), faceW, 2);
+            ctx.fillStyle = "#63c74d";
+            ctx.fillRect(sx, faceTopY, faceW, Math.round(faceH * 0.32));
+            ctx.fillStyle = "#7bcf5c";
+            ctx.fillRect(sx, faceTopY, faceW, 2);
+          }
+          break;
+        }
+        case "block_dirt": {
+          if (this.tilesetImg && this.tilesetImg.complete) {
+            const fc = TILE_CROPS["cliff_face_center"];
+            ctx.drawImage(this.tilesetImg, fc.x, fc.y, fc.w, fc.h, sx, faceTopY, faceW, faceH);
+          } else {
+            ctx.fillStyle = "#b76145";
+            ctx.fillRect(sx, faceTopY, faceW, faceH);
+            ctx.fillStyle = "#a8543a";
+            ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.5), faceW, 2);
+            ctx.fillStyle = "#c1755a";
+            ctx.fillRect(sx + 2, faceTopY + 2, faceW - 4, 2);
+          }
+          break;
+        }
+        case "block_farmland": {
+          if (this.tilesetImg && this.tilesetImg.complete) {
+            const fc = TILE_CROPS["cliff_face_center"];
+            ctx.drawImage(this.tilesetImg, fc.x, fc.y, fc.w, fc.h, sx, faceTopY, faceW, faceH);
+            ctx.fillStyle = "rgba(180, 110, 75, 0.30)";
+            ctx.fillRect(sx, faceTopY, faceW, faceH);
+          } else {
+            ctx.fillStyle = "#a86649";
+            ctx.fillRect(sx, faceTopY, faceW, faceH);
+            ctx.fillStyle = "#8a4f32";
+            ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.5), faceW, 2);
+          }
+          break;
+        }
+        case "block_sand": {
+          ctx.fillStyle = "#d97706";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#b45309";
+          ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.35), faceW, 1.5);
+          ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.7), faceW, 1.5);
+          ctx.fillStyle = "#fef08a";
+          ctx.fillRect(sx + Math.round(faceW * 0.3), faceTopY + Math.round(faceH * 0.2), 2, 2);
+          ctx.fillRect(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.55), 2, 2);
+          break;
+        }
+        case "block_sandstone": {
+          ctx.fillStyle = "#b45309";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#78350f";
+          ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.45), faceW, 2);
+          const sOffset = (block.x % 2 === 0) ? 0.4 : 0.6;
+          ctx.fillRect(sx + Math.round(faceW * sOffset), faceTopY, 2, Math.round(faceH * 0.45));
+          ctx.fillRect(sx + Math.round(faceW * (1 - sOffset)), faceTopY + Math.round(faceH * 0.45), 2, Math.round(faceH * 0.55));
+          break;
+        }
+        case "block_stone": {
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.5));
+          ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.5));
+          ctx.stroke();
+          const jOffset = (block.x % 2 === 0) ? 0.35 : 0.65;
+          ctx.beginPath();
+          ctx.moveTo(sx + Math.round(faceW * jOffset), faceTopY);
+          ctx.lineTo(sx + Math.round(faceW * jOffset), faceTopY + Math.round(faceH * 0.5));
+          ctx.moveTo(sx + Math.round(faceW * (1 - jOffset)), faceTopY + Math.round(faceH * 0.5));
+          ctx.lineTo(sx + Math.round(faceW * (1 - jOffset)), faceBottomY);
+          ctx.stroke();
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(sx + Math.round(faceW * 0.2), faceTopY + Math.round(faceH * 0.3), 2, 2);
+          ctx.fillRect(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.7), 2, 2);
+          break;
+        }
+        case "block_stone_slab": {
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(sx, faceTopY, faceW, 2);
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(sx, faceBottomY - 2, faceW, 2);
+          break;
+        }
+        case "block_path": {
+          ctx.fillStyle = "#78350f";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#a16207";
+          ctx.fillRect(sx, faceTopY, faceW, 2);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(sx + Math.round(faceW * 0.3), faceTopY + Math.round(faceH * 0.4), 3, 2);
+          ctx.fillStyle = "#451a03";
+          ctx.fillRect(sx + Math.round(faceW * 0.65), faceTopY + Math.round(faceH * 0.6), 2, 2);
+          break;
+        }
+        case "block_wood": {
+          ctx.fillStyle = "#78350f";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#451a03";
+          ctx.fillRect(sx + Math.round(faceW * 0.33), faceTopY, 1.5, faceH);
+          ctx.fillRect(sx + Math.round(faceW * 0.66), faceTopY, 1.5, faceH);
+          ctx.fillStyle = "#92400e";
+          ctx.fillRect(sx + 2, faceTopY + Math.round(faceH * 0.25), Math.round(faceW * 0.25), 1);
+          ctx.fillRect(sx + Math.round(faceW * 0.4), faceTopY + Math.round(faceH * 0.65), Math.round(faceW * 0.22), 1);
+          break;
+        }
+        case "block_log": {
+          ctx.fillStyle = "#451a03";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#78350f";
+          ctx.fillRect(sx + Math.round(faceW * 0.15), faceTopY, Math.round(faceW * 0.15), faceH);
+          ctx.fillRect(sx + Math.round(faceW * 0.45), faceTopY, Math.round(faceW * 0.18), faceH);
+          ctx.fillRect(sx + Math.round(faceW * 0.75), faceTopY, Math.round(faceW * 0.15), faceH);
+          ctx.fillStyle = "#270e02";
+          ctx.fillRect(sx + Math.round(faceW * 0.35), faceTopY, 1.5, faceH);
+          ctx.fillRect(sx + Math.round(faceW * 0.65), faceTopY, 1.5, faceH);
+          break;
+        }
+        case "block_brick": {
+          ctx.fillStyle = "#7f1d1d";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.strokeStyle = "#450a0a";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.33));
+          ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.33));
+          ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.66));
+          ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.66));
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sx + Math.round(faceW * 0.5), faceTopY);
+          ctx.lineTo(sx + Math.round(faceW * 0.5), faceTopY + Math.round(faceH * 0.33));
+          ctx.moveTo(sx + Math.round(faceW * 0.25), faceTopY + Math.round(faceH * 0.33));
+          ctx.lineTo(sx + Math.round(faceW * 0.25), faceTopY + Math.round(faceH * 0.66));
+          ctx.moveTo(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.33));
+          ctx.lineTo(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.66));
+          ctx.moveTo(sx + Math.round(faceW * 0.5), faceTopY + Math.round(faceH * 0.66));
+          ctx.lineTo(sx + Math.round(faceW * 0.5), faceBottomY);
+          ctx.stroke();
+          break;
+        }
+        case "block_plaster": {
+          ctx.fillStyle = "#f1f5f9";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#451a03";
+          const postW = Math.max(3, Math.round(faceW * 0.12));
+          if (!hasWest) ctx.fillRect(sx, faceTopY, postW, faceH);
+          if (!hasEast) ctx.fillRect(sx + faceW - postW, faceTopY, postW, faceH);
+          ctx.fillRect(sx, faceBottomY - Math.max(2, Math.round(faceH * 0.12)), faceW, Math.max(2, Math.round(faceH * 0.12)));
+          if (!hasWest && !hasEast) {
+            ctx.strokeStyle = "#5c361b";
+            ctx.lineWidth = postW;
+            ctx.beginPath();
+            ctx.moveTo(sx + postW, faceTopY);
+            ctx.lineTo(sx + faceW - postW, faceBottomY - 2);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = "#5c361b";
+            ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.45), faceW, Math.max(2, Math.round(faceH * 0.1)));
+          }
+          break;
+        }
+        case "block_glass": {
+          ctx.fillStyle = "rgba(56, 189, 248, 0.40)";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.70)";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(sx + (hasWest ? 0 : 2), faceTopY + 2, faceW - (hasWest ? 0 : 2) - (hasEast ? 0 : 2), faceH - 4);
+          ctx.beginPath();
+          ctx.moveTo(sx + faceW / 2, faceTopY + 2);
+          ctx.lineTo(sx + faceW / 2, faceBottomY - 2);
+          ctx.moveTo(sx + (hasWest ? 0 : 2), faceTopY + faceH / 2);
+          ctx.lineTo(sx + faceW - (hasEast ? 0 : 2), faceTopY + faceH / 2);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx + 4, faceTopY + faceH - 4);
+          ctx.lineTo(sx + faceW - 4, faceTopY + 4);
+          ctx.stroke();
+          break;
+        }
+        case "block_iron": {
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(sx + (hasWest ? 0 : 3), faceTopY + 3, faceW - (hasWest ? 0 : 3) - (hasEast ? 0 : 3), faceH - 6);
+          ctx.fillStyle = "#94a3b8";
+          if (!hasWest) {
+            ctx.fillRect(sx + 4, faceTopY + 4, 2, 2);
+            ctx.fillRect(sx + 4, faceBottomY - 6, 2, 2);
+          }
+          if (!hasEast) {
+            ctx.fillRect(sx + faceW - 6, faceTopY + 4, 2, 2);
+            ctx.fillRect(sx + faceW - 6, faceBottomY - 6, 2, 2);
+          }
+          break;
+        }
+        case "block_gold": {
+          ctx.fillStyle = "#ca8a04";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#eab308";
+          ctx.fillRect(sx + (hasWest ? 0 : 3), faceTopY + 3, faceW - (hasWest ? 0 : 3) - (hasEast ? 0 : 3), faceH - 6);
+          ctx.fillStyle = "#fef08a";
+          if (!hasWest) ctx.fillRect(sx + 5, faceTopY + 5, 2, Math.round(faceH * 0.4));
+          ctx.fillRect(sx + (hasWest ? 0 : 5), faceTopY + 5, Math.round(faceW * 0.4), 2);
+          break;
+        }
+        case "block_mossy_stone": {
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.5));
+          ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.5));
+          ctx.stroke();
+          ctx.fillStyle = "#15803d";
+          ctx.fillRect(sx + Math.round(faceW * 0.2), faceTopY, Math.round(faceW * 0.3), Math.round(faceH * 0.45));
+          ctx.fillRect(sx + Math.round(faceW * 0.65), faceTopY, Math.round(faceW * 0.25), Math.round(faceH * 0.7));
+          ctx.fillStyle = "#22c55e";
+          ctx.fillRect(sx + Math.round(faceW * 0.25), faceTopY + Math.round(faceH * 0.2), 2, Math.round(faceH * 0.35));
+          ctx.fillRect(sx + Math.round(faceW * 0.72), faceTopY + Math.round(faceH * 0.35), 2, Math.round(faceH * 0.4));
+          break;
+        }
+        case "block_test": {
+          ctx.fillStyle = "#0284c7";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          ctx.fillStyle = "#e0f2fe";
+          ctx.font = `bold ${Math.max(9, Math.round(W * 0.20))}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillText("TEST", sx + faceW / 2, faceTopY + faceH / 2 + 4);
+          break;
+        }
+        default: {
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(sx, faceTopY, faceW, faceH);
+          break;
+        }
       }
-      case "block_wood": {
-        // Warm timber planks
-        ctx.fillStyle = "#78350f";
-        ctx.fillRect(sx, faceTopY, faceW, faceH);
 
-        // Vertical plank seams
-        ctx.fillStyle = "#451a03";
-        ctx.fillRect(sx + Math.round(faceW * 0.33), faceTopY, 1, faceH);
-        ctx.fillRect(sx + Math.round(faceW * 0.66), faceTopY, 1, faceH);
-
-        // Wood grain streaks
-        ctx.fillStyle = "#92400e";
-        ctx.fillRect(sx + 2, faceTopY + Math.round(faceH * 0.25), Math.round(faceW * 0.25), 1);
-        ctx.fillRect(sx + Math.round(faceW * 0.4), faceTopY + Math.round(faceH * 0.65), Math.round(faceW * 0.22), 1);
-        break;
+      // Exposed Side Facets (directional shadow when neighbor is missing)
+      if (!hasEast) {
+        const sideW = Math.max(2, Math.round(W * 0.14));
+        ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+        ctx.fillRect(sx + W - sideW, faceTopY, sideW, faceH);
       }
-      case "block_dirt": {
-        // Loamy brown earth
-        ctx.fillStyle = "#5c2e0b";
-        ctx.fillRect(sx, faceTopY, faceW, faceH);
-
-        // Soil granules / pebbles
-        ctx.fillStyle = "#3b1c04";
-        ctx.fillRect(sx + Math.round(faceW * 0.25), faceTopY + Math.round(faceH * 0.4), 2, 2);
-        ctx.fillRect(sx + Math.round(faceW * 0.7), faceTopY + Math.round(faceH * 0.65), 2, 2);
-        break;
+      if (!hasWest) {
+        const sideW = Math.max(1, Math.round(W * 0.08));
+        ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+        ctx.fillRect(sx, faceTopY, sideW, faceH);
       }
-      case "block_brick": {
-        // Terracotta red bricks
-        ctx.fillStyle = "#7f1d1d";
-        ctx.fillRect(sx, faceTopY, faceW, faceH);
 
-        // Horizontal mortar course
-        ctx.strokeStyle = "#450a0a";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.33));
-        ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.33));
-        ctx.moveTo(sx, faceTopY + Math.round(faceH * 0.66));
-        ctx.lineTo(sx + faceW, faceTopY + Math.round(faceH * 0.66));
-        ctx.stroke();
-
-        // Staggered vertical joints
-        ctx.beginPath();
-        ctx.moveTo(sx + Math.round(faceW * 0.5), faceTopY);
-        ctx.lineTo(sx + Math.round(faceW * 0.5), faceTopY + Math.round(faceH * 0.33));
-        ctx.moveTo(sx + Math.round(faceW * 0.25), faceTopY + Math.round(faceH * 0.33));
-        ctx.lineTo(sx + Math.round(faceW * 0.25), faceTopY + Math.round(faceH * 0.66));
-        ctx.moveTo(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.33));
-        ctx.lineTo(sx + Math.round(faceW * 0.75), faceTopY + Math.round(faceH * 0.66));
-        ctx.moveTo(sx + Math.round(faceW * 0.5), faceTopY + Math.round(faceH * 0.66));
-        ctx.lineTo(sx + Math.round(faceW * 0.5), faceBottomY);
-        ctx.stroke();
-        break;
-      }
-      case "block_sandstone": {
-        // Warm sandstone
-        ctx.fillStyle = "#b45309";
-        ctx.fillRect(sx, faceTopY, faceW, faceH);
-
-        // Sediment strata bands
-        ctx.fillStyle = "#92400e";
-        ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.35), faceW, 1.5);
-        ctx.fillRect(sx, faceTopY + Math.round(faceH * 0.7), faceW, 1.5);
-        break;
-      }
-      case "block_glass": {
-        // Pale cyan translucent glass face
-        ctx.fillStyle = "rgba(56, 189, 248, 0.40)";
-        ctx.fillRect(sx, faceTopY, faceW, faceH);
-        // Specular sheen streak
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx + 3, faceTopY + faceH - 3);
-        ctx.lineTo(sx + faceW - 3, faceTopY + 3);
-        ctx.stroke();
-        break;
-      }
-    }
-
-    // Exposed Side Facets (directional shadow when neighbor is missing)
-    if (!hasEast) {
-      const sideW = Math.max(2, Math.round(W * 0.14));
-      ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
-      ctx.fillRect(sx + W - sideW, faceTopY, sideW, faceH);
-    }
-    if (!hasWest) {
-      const sideW = Math.max(1, Math.round(W * 0.08));
-      ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
-      ctx.fillRect(sx, faceTopY, sideW, faceH);
-    }
-
-    // Bottom shadow bevel line
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-    ctx.fillRect(sx, faceBottomY - 1, faceW, 1);
-    ctx.restore();
+      // Bottom shadow bevel line
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.fillRect(sx, faceBottomY - 1, faceW, 1);
+      ctx.restore();
     }
 
     // ── 2. TOP HORIZONTAL FACE (Sunlit Overhead Surface) ──
@@ -3954,58 +4284,276 @@ export class SurvivalRenderer {
       const topH = topFaceH + (hasSouth ? 1 : 0);
 
       switch (block.material) {
-        case "block_stone": {
-          // Lighter sunlit granite cap
-          ctx.fillStyle = "#64748b";
-          ctx.fillRect(sx, topFaceTopY, topW, topH);
-          // Highlight specks
-          ctx.fillStyle = "#94a3b8";
-          ctx.fillRect(sx + Math.round(topW * 0.3), topFaceTopY + Math.round(topH * 0.4), 2, 2);
-          ctx.fillRect(sx + Math.round(topW * 0.7), topFaceTopY + Math.round(topH * 0.6), 2, 2);
-          break;
-        }
-        case "block_wood": {
-          // Sunlit golden timber
-          ctx.fillStyle = "#b45309";
-          ctx.fillRect(sx, topFaceTopY, topW, topH);
-          ctx.fillStyle = "#d97706";
-          ctx.fillRect(sx + 2, topFaceTopY + Math.round(topH * 0.4), topW - 4, 1);
+        case "block_grass": {
+          if (this.tilesetImg && this.tilesetImg.complete) {
+            const gc = TILE_CROPS["grass_textured_01"];
+            ctx.drawImage(this.tilesetImg, gc.x, gc.y, gc.w, gc.h, sx, topFaceTopY, topW, topH);
+          } else {
+            ctx.fillStyle = "#5ea326";
+            ctx.fillRect(sx, topFaceTopY, topW, topH);
+            ctx.fillStyle = "#74c431";
+            ctx.fillRect(sx + Math.round(topW * 0.3), topFaceTopY + Math.round(topH * 0.3), 3, 2);
+            ctx.fillRect(sx + Math.round(topW * 0.7), topFaceTopY + Math.round(topH * 0.6), 2, 3);
+          }
           break;
         }
         case "block_dirt": {
-          // Grassy top cap
-          ctx.fillStyle = "#65a30d";
-          ctx.fillRect(sx, topFaceTopY, topW, topH);
-          ctx.fillStyle = "#84cc16";
-          ctx.fillRect(sx + Math.round(topW * 0.4), topFaceTopY + Math.round(topH * 0.3), 2, 2);
+          if (this.tilesetImg && this.tilesetImg.complete) {
+            const dc = TILE_CROPS["cliff_face_variant"];
+            ctx.drawImage(this.tilesetImg, dc.x, dc.y, dc.w, dc.h, sx, topFaceTopY, topW, topH);
+          } else {
+            ctx.fillStyle = "#c1755a";
+            ctx.fillRect(sx, topFaceTopY, topW, topH);
+            ctx.fillStyle = "#b76145";
+            ctx.fillRect(sx + Math.round(topW * 0.2), topFaceTopY + Math.round(topH * 0.4), 2, 2);
+            ctx.fillRect(sx + Math.round(topW * 0.65), topFaceTopY + Math.round(topH * 0.25), 3, 2);
+            ctx.fillStyle = "#d18c73";
+            ctx.fillRect(sx + Math.round(topW * 0.5), topFaceTopY + Math.round(topH * 0.7), 2, 2);
+          }
           break;
         }
-        case "block_brick": {
-          // Bright terracotta brick cap
-          ctx.fillStyle = "#b91c1c";
+        case "block_farmland": {
+          // 1. Warm loam soil base (dirt_tile_01)
+          if (this.tilesetImg && this.tilesetImg.complete) {
+            const dirtCrop = TILE_CROPS["dirt_tile_01"];
+            ctx.drawImage(this.tilesetImg, dirtCrop.x, dirtCrop.y, dirtCrop.w, dirtCrop.h, sx, topFaceTopY, topW, topH);
+          } else {
+            ctx.fillStyle = "#cb9264";
+            ctx.fillRect(sx, topFaceTopY, topW, topH);
+          }
+
+          // 2. Beveled circular/octagonal tilled planting mound with central dark hole (soil_04)
+          if (this.soilImg && this.soilImg.complete && this.soilImg.naturalWidth > 0) {
+            const soilW = topW;
+            const soilH = Math.round(topH * (12 / 16));
+            const soilY = topFaceTopY + Math.round(topH * (2 / 16));
+            ctx.drawImage(this.soilImg, sx, soilY, soilW, soilH);
+          } else {
+            // High fidelity procedural fallback matching media_1795971346574_2a651d22.png
+            const cx = sx + topW / 2;
+            const cy = topFaceTopY + topH / 2;
+            const r = topW * 0.36;
+            ctx.fillStyle = "#b0785d";
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, r, r * 0.8, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#a86649";
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, r * 0.72, r * 0.58, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#462c2f";
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, r * 0.42, r * 0.36, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // 3. If crops planted on this block, render mature crop nestled inside dark planting hole
+          const cropRes = engine.worldManager.getResourceAt(block.x + 0.5, block.y + 0.5, 0.6);
+          if (!hasBlockAbove && cropRes && cropRes.type === "crop" && !cropRes.isDepleted) {
+            const cropType = String(cropRes.lootItem || "carrot");
+            const cropImg = this.getCropImage(cropType);
+            if (cropImg) {
+              // Native pixel aspect crop sizing with clear vertical breathing room
+              const nw = cropImg.naturalWidth || 10;
+              const nh = cropImg.naturalHeight || 13;
+              const cropW = Math.round(topW * (nw / 16));
+              const cropH = Math.round(topH * (nh / 16));
+              // In soil_04 at y=2/16, the hole's bottom edge is at 9.0/16 of topH
+              const cropBottomY = topFaceTopY + Math.round(topH * (9.0 / 16));
+              ctx.drawImage(
+                cropImg,
+                sx + Math.round((topW - cropW) / 2),
+                cropBottomY - cropH,
+                cropW,
+                cropH
+              );
+            }
+          }
+          break;
+        }
+        case "block_sand": {
+          ctx.fillStyle = "#eab308";
           ctx.fillRect(sx, topFaceTopY, topW, topH);
-          ctx.fillStyle = "#dc2626";
-          ctx.fillRect(sx + 2, topFaceTopY + 2, topW - 4, 1);
+          ctx.fillStyle = "#ca8a04";
+          ctx.fillRect(sx + 2, topFaceTopY + Math.round(topH * 0.3), topW - 4, 1.5);
+          ctx.fillRect(sx + 4, topFaceTopY + Math.round(topH * 0.7), topW - 8, 1.5);
+          ctx.fillStyle = "#fef08a";
+          ctx.fillRect(sx + Math.round(topW * 0.4), topFaceTopY + Math.round(topH * 0.2), 2, 2);
+          ctx.fillRect(sx + Math.round(topW * 0.75), topFaceTopY + Math.round(topH * 0.5), 2, 2);
           break;
         }
         case "block_sandstone": {
-          // Sun-bleached warm sandstone
           ctx.fillStyle = "#f59e0b";
           ctx.fillRect(sx, topFaceTopY, topW, topH);
           ctx.fillStyle = "#fbbf24";
-          ctx.fillRect(sx + Math.round(topW * 0.3), topFaceTopY + Math.round(topH * 0.4), 3, 2);
+          ctx.fillRect(sx + 2, topFaceTopY + 2, topW - 4, 2);
+          ctx.strokeStyle = "#d97706";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          if (!hasNorth) { ctx.moveTo(sx, topFaceTopY + 1); ctx.lineTo(sx + topW, topFaceTopY + 1); }
+          if (!hasSouth) { ctx.moveTo(sx, topFaceTopY + topH - 1); ctx.lineTo(sx + topW, topFaceTopY + topH - 1); }
+          if (!hasWest) { ctx.moveTo(sx + 1, topFaceTopY); ctx.lineTo(sx + 1, topFaceTopY + topH); }
+          if (!hasEast) { ctx.moveTo(sx + topW - 1, topFaceTopY); ctx.lineTo(sx + topW - 1, topFaceTopY + topH); }
+          ctx.stroke();
+          break;
+        }
+        case "block_stone": {
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(sx + Math.round(topW * 0.25), topFaceTopY + Math.round(topH * 0.3), 3, 2);
+          ctx.fillRect(sx + Math.round(topW * 0.7), topFaceTopY + Math.round(topH * 0.6), 2, 3);
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(sx + Math.round(topW * 0.5), topFaceTopY + Math.round(topH * 0.45), 2, 2);
+          break;
+        }
+        case "block_stone_slab": {
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(sx, topFaceTopY + Math.round(topH * 0.5), topW, 1.5);
+          ctx.fillRect(sx + Math.round(topW * 0.5), topFaceTopY, 1.5, topH);
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fillRect(sx + 2, topFaceTopY + 2, Math.round(topW * 0.4), 2);
+          break;
+        }
+        case "block_path": {
+          ctx.fillStyle = "#a16207";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fillRect(sx + Math.round(topW * 0.25), topFaceTopY + Math.round(topH * 0.35), 3, 2);
+          ctx.fillRect(sx + Math.round(topW * 0.7), topFaceTopY + Math.round(topH * 0.65), 2, 2);
+          ctx.fillStyle = "#78350f";
+          ctx.fillRect(sx + Math.round(topW * 0.5), topFaceTopY + Math.round(topH * 0.2), 2, 2);
+          break;
+        }
+        case "block_wood": {
+          ctx.fillStyle = "#b45309";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#d97706";
+          ctx.fillRect(sx + 2, topFaceTopY + Math.round(topH * 0.33), topW - 4, 1.5);
+          ctx.fillRect(sx + 2, topFaceTopY + Math.round(topH * 0.66), topW - 4, 1.5);
+          ctx.fillStyle = "#78350f";
+          ctx.fillRect(sx + Math.round(topW * 0.45), topFaceTopY, 1.5, Math.round(topH * 0.33));
+          ctx.fillRect(sx + Math.round(topW * 0.65), topFaceTopY + Math.round(topH * 0.33), 1.5, Math.round(topH * 0.33));
+          break;
+        }
+        case "block_log": {
+          ctx.fillStyle = "#b45309";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.strokeStyle = "#38200f";
+          ctx.lineWidth = Math.max(2, Math.round(topW * 0.08));
+          ctx.strokeRect(sx + 1, topFaceTopY + 1, topW - 2, topH - 2);
+          ctx.strokeStyle = "#78350f";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(sx + topW / 2, topFaceTopY + topH / 2, topW * 0.32, topH * 0.32, 0, 0, Math.PI * 2);
+          ctx.ellipse(sx + topW / 2, topFaceTopY + topH / 2, topW * 0.16, topH * 0.16, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = "#451a03";
+          ctx.beginPath();
+          ctx.arc(sx + topW / 2, topFaceTopY + topH / 2, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case "block_brick": {
+          ctx.fillStyle = "#b91c1c";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#dc2626";
+          ctx.fillRect(sx + 2, topFaceTopY + 2, topW - 4, 1.5);
+          ctx.fillStyle = "#7f1d1d";
+          ctx.fillRect(sx, topFaceTopY + Math.round(topH * 0.5), topW, 1.5);
+          ctx.fillRect(sx + Math.round(topW * 0.5), topFaceTopY, 1.5, Math.round(topH * 0.5));
+          ctx.fillRect(sx + Math.round(topW * 0.25), topFaceTopY + Math.round(topH * 0.5), 1.5, Math.round(topH * 0.5));
+          ctx.fillRect(sx + Math.round(topW * 0.75), topFaceTopY + Math.round(topH * 0.5), 1.5, Math.round(topH * 0.5));
+          break;
+        }
+        case "block_plaster": {
+          ctx.fillStyle = "#f1f5f9";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#5c361b";
+          if (!hasNorth) ctx.fillRect(sx, topFaceTopY, topW, 2);
+          if (!hasSouth) ctx.fillRect(sx, topFaceTopY + topH - 2, topW, 2);
+          if (!hasWest) ctx.fillRect(sx, topFaceTopY, 2, topH);
+          if (!hasEast) ctx.fillRect(sx + topW - 2, topFaceTopY, 2, topH);
           break;
         }
         case "block_glass": {
-          // Luminous translucent glass cap
           ctx.fillStyle = "rgba(186, 230, 253, 0.55)";
           ctx.fillRect(sx, topFaceTopY, topW, topH);
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+          ctx.strokeStyle = "rgba(224, 242, 254, 0.85)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (!hasNorth) { ctx.moveTo(sx, topFaceTopY + 1); ctx.lineTo(sx + topW, topFaceTopY + 1); }
+          if (!hasSouth) { ctx.moveTo(sx, topFaceTopY + topH - 1); ctx.lineTo(sx + topW, topFaceTopY + topH - 1); }
+          if (!hasWest) { ctx.moveTo(sx + 1, topFaceTopY); ctx.lineTo(sx + 1, topFaceTopY + topH); }
+          if (!hasEast) { ctx.moveTo(sx + topW - 1, topFaceTopY); ctx.lineTo(sx + topW - 1, topFaceTopY + topH); }
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.90)";
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(sx + 2, topFaceTopY + topH - 2);
-          ctx.lineTo(sx + topW - 2, topFaceTopY + 2);
+          ctx.moveTo(sx + 3, topFaceTopY + topH - 3);
+          ctx.lineTo(sx + topW - 3, topFaceTopY + 3);
           ctx.stroke();
+          break;
+        }
+        case "block_iron": {
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (!hasNorth) { ctx.moveTo(sx, topFaceTopY + 1); ctx.lineTo(sx + topW, topFaceTopY + 1); }
+          if (!hasSouth) { ctx.moveTo(sx, topFaceTopY + topH - 1); ctx.lineTo(sx + topW, topFaceTopY + topH - 1); }
+          if (!hasWest) { ctx.moveTo(sx + 1, topFaceTopY); ctx.lineTo(sx + 1, topFaceTopY + topH); }
+          if (!hasEast) { ctx.moveTo(sx + topW - 1, topFaceTopY); ctx.lineTo(sx + topW - 1, topFaceTopY + topH); }
+          ctx.stroke();
+          ctx.fillStyle = "#94a3b8";
+          if (!hasNorth && !hasWest) ctx.fillRect(sx + 3, topFaceTopY + 3, 2, 2);
+          if (!hasNorth && !hasEast) ctx.fillRect(sx + topW - 5, topFaceTopY + 3, 2, 2);
+          if (!hasSouth && !hasWest) ctx.fillRect(sx + 3, topFaceTopY + topH - 5, 2, 2);
+          if (!hasSouth && !hasEast) ctx.fillRect(sx + topW - 5, topFaceTopY + topH - 5, 2, 2);
+          break;
+        }
+        case "block_gold": {
+          ctx.fillStyle = "#facc15";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.strokeStyle = "#ca8a04";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (!hasNorth) { ctx.moveTo(sx, topFaceTopY + 1); ctx.lineTo(sx + topW, topFaceTopY + 1); }
+          if (!hasSouth) { ctx.moveTo(sx, topFaceTopY + topH - 1); ctx.lineTo(sx + topW, topFaceTopY + topH - 1); }
+          if (!hasWest) { ctx.moveTo(sx + 1, topFaceTopY); ctx.lineTo(sx + 1, topFaceTopY + topH); }
+          if (!hasEast) { ctx.moveTo(sx + topW - 1, topFaceTopY); ctx.lineTo(sx + topW - 1, topFaceTopY + topH); }
+          ctx.stroke();
+          ctx.fillStyle = "#fef08a";
+          ctx.fillRect(sx + 4, topFaceTopY + 4, Math.round(topW * 0.4), 2);
+          ctx.fillRect(sx + 4, topFaceTopY + 4, 2, Math.round(topH * 0.4));
+          break;
+        }
+        case "block_mossy_stone": {
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#16a34a";
+          ctx.fillRect(sx + Math.round(topW * 0.2), topFaceTopY + Math.round(topH * 0.2), Math.round(topW * 0.4), Math.round(topH * 0.35));
+          ctx.fillRect(sx + Math.round(topW * 0.55), topFaceTopY + Math.round(topH * 0.5), Math.round(topW * 0.35), Math.round(topH * 0.4));
+          ctx.fillStyle = "#22c55e";
+          ctx.fillRect(sx + Math.round(topW * 0.25), topFaceTopY + Math.round(topH * 0.25), 3, 2);
+          ctx.fillRect(sx + Math.round(topW * 0.65), topFaceTopY + Math.round(topH * 0.6), 2, 3);
+          break;
+        }
+        case "block_test": {
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `bold ${Math.max(9, Math.round(W * 0.22))}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillText("TEST", sx + topW / 2, topFaceTopY + topH / 2 + 4);
+          break;
+        }
+        default: {
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(sx, topFaceTopY, topW, topH);
           break;
         }
       }
@@ -4021,8 +4569,10 @@ export class SurvivalRenderer {
       }
 
       // Top front dividing ridge highlight (separates horizontal top from vertical front)
-      ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
-      ctx.fillRect(sx, faceTopY - 1, topW, 1.5);
+      if (!hasSouth) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+        ctx.fillRect(sx, faceTopY - 1, topW, 1.5);
+      }
 
       // ── 3. AUTHENTIC CASTLE CRENELLATIONS & BATTLEMENTS (Defensive Wall Requirement 7.5) ──
       if (
@@ -4068,6 +4618,38 @@ export class SurvivalRenderer {
         ctx.lineTo(sx + W * 0.2, faceTopY + tierH * 0.8);
       }
       ctx.stroke();
+      ctx.restore();
+    }
+
+    if (blockOpacity < 1.0) {
+      ctx.restore();
+    }
+
+    // Solid black border lines for test block (User request: "each line of its border to be solid black")
+    if (block.material === "block_test") {
+      ctx.save();
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = 2.0;
+
+      // Top face 4 outer borders:
+      // (sx, topFaceTopY) to (sx + W, topFaceTopY) [North back edge]
+      // (sx + W, topFaceTopY) to (sx + W, faceTopY) [East edge]
+      // (sx + W, faceTopY) to (sx, faceTopY) [Front dividing edge]
+      // (sx, faceTopY) to (sx, topFaceTopY) [West edge]
+      ctx.beginPath();
+      ctx.strokeRect(sx, topFaceTopY, W, topFaceH);
+
+      // Front face 3 additional outer borders:
+      // (sx, faceTopY) down to (sx, faceBottomY) [Front-left vertical edge]
+      // (sx, faceBottomY) to (sx + W, faceBottomY) [Front-bottom horizontal edge]
+      // (sx + W, faceBottomY) up to (sx + W, faceTopY) [Front-right vertical edge]
+      ctx.beginPath();
+      ctx.moveTo(sx, faceTopY);
+      ctx.lineTo(sx, faceBottomY);
+      ctx.lineTo(sx + W, faceBottomY);
+      ctx.lineTo(sx + W, faceTopY);
+      ctx.stroke();
+
       ctx.restore();
     }
   }

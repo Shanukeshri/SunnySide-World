@@ -408,7 +408,7 @@ export async function prepareSettlementScene(
     }
 
     // ── LAYER 4: Farmland Tilled Soil Ground ───────────────────────
-    // tilled_soil.png is a 16×16 repeating tile — draw one copy per farm cell
+    // Warm dirt base + circular/octagonal tilled soil mound (soil_04) per farm cell
     for (const farm of data.farms) {
       const cells = farm.cells.length > 0
         ? farm.cells

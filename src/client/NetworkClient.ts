@@ -420,12 +420,13 @@ export class NetworkClient {
     });
 
     // 2. Register RPC for guaranteed reliable events (WebSockets)
-    RPC.register("playerAction", async (action: any, sender: PlayerState) => {
-      this.onAction?.({ sessionId: sender.id, ...action });
+    RPC.register("playerAction", async (action: any, sender?: PlayerState) => {
+      const senderId = sender?.id || action?.sessionId || this.clientId || "local";
+      this.onAction?.({ ...action, sessionId: senderId });
     });
 
     // 3. Register RPC for direct entity sync if needed
-    RPC.register("syncEntities", async (entities: any, sender: PlayerState) => {
+    RPC.register("syncEntities", async (entities: any, sender?: PlayerState) => {
       if (!this.isHost) {
         this.onSyncEntities?.(entities);
       }
@@ -512,10 +513,18 @@ export class NetworkClient {
    * RPC guarantees delivery without drops.
    */
   public sendAction(action: { type: string; [key: string]: any }) {
+    if (this.connectionState !== "CONNECTED") return;
     if (!action.actionId) {
       action.actionId = `${this.clientId || "client"}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     }
-    RPC.call("playerAction", action, RPC.Mode.ALL);
+    if (!action.sessionId) {
+      action.sessionId = this.clientId || "local";
+    }
+    try {
+      RPC.call("playerAction", action, RPC.Mode.ALL);
+    } catch (e) {
+      console.warn("RPC.call playerAction failed or skipped:", e);
+    }
   }
 
   /**

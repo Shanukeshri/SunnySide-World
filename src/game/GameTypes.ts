@@ -93,22 +93,31 @@ export type ItemId =
   | "wall_window"
   | "stone_wall"
   | "stone_floor"
-  | "roof_wood"
   | "bed"
-  | "roof_terracotta"
   | "farm_soil"
   | "farm_fence"
   | "farm_gate"
   | "water_well"
   | "wood_bridge"
   | "gold_coin"
-  // Placeable 3D Blocks:
-  | "block_stone"
-  | "block_wood"
+  // Placeable 3D Volumetric Blocks:
+  | "block_grass"
   | "block_dirt"
+  | "block_farmland"
+  | "block_sand"
+  | "block_stone"
+  | "block_stone_slab"
+  | "block_path"
+  | "block_wood"
+  | "block_log"
   | "block_brick"
+  | "block_plaster"
+  | "block_glass"
+  | "block_iron"
+  | "block_gold"
+  | "block_mossy_stone"
   | "block_sandstone"
-  | "block_glass";
+  | "block_test";
 
 export type ItemCategory = "resource" | "tool" | "weapon" | "food" | "building" | "station" | "survival";
 
@@ -189,8 +198,6 @@ export interface PlacedStructure {
     | "wall_window"
     | "stone_wall"
     | "stone_floor"
-    | "roof_wood"
-    | "roof_terracotta"
     | "bed"
     | "farm_soil"
     | "farm_fence"
@@ -221,12 +228,23 @@ export interface PlacedStructure {
 }
 
 export type BlockMaterial =
-  | "block_stone"
-  | "block_wood"
+  | "block_grass"
   | "block_dirt"
+  | "block_farmland"
+  | "block_sand"
+  | "block_stone"
+  | "block_stone_slab"
+  | "block_path"
+  | "block_wood"
+  | "block_log"
   | "block_brick"
+  | "block_plaster"
+  | "block_glass"
+  | "block_iron"
+  | "block_gold"
+  | "block_mossy_stone"
   | "block_sandstone"
-  | "block_glass";
+  | "block_test";
 
 export interface Placed3DBlock {
   id: number | string;
@@ -237,6 +255,8 @@ export interface Placed3DBlock {
   health: number;
   maxHealth: number;
   shakeTimer?: number;
+  opacity?: number;
+  isNatural?: boolean; // Natural terrain block generated from world elevation
 }
 
 export interface CoracleEntity {

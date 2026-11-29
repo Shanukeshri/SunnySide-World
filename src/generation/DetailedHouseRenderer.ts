@@ -1523,20 +1523,15 @@ export class DetailedHouseRenderer {
         const gy = py + y * cs;
 
         if (isGarden) {
-          // Dedicated tilled soil texture from master tilesheet
-          const soilRect = getAtlasRect('tilled_soil');
-          if (this.masterTilesheetImg && soilRect) {
-            ctx.drawImage(this.masterTilesheetImg, soilRect.x, soilRect.y, soilRect.w, soilRect.h, gx, gy, cs, cs);
-          } else {
-            // Dark Rich Tilled Garden Soil fallback
-            ctx.fillStyle = '#382010';
-            ctx.fillRect(gx, gy, cs, cs);
-            ctx.fillStyle = '#261408';
-            ctx.fillRect(gx, gy + cs * 0.35, cs, 2);
-            ctx.fillRect(gx, gy + cs * 0.7, cs, 2);
-            ctx.fillStyle = '#4a2c17';
-            ctx.fillRect(gx, gy + 2, cs, 2);
-          }
+          // Warm earthen farm soil with planting mound
+          ctx.fillStyle = '#cb9264';
+          ctx.fillRect(gx, gy, cs, cs);
+          // Octagonal planting mound
+          ctx.fillStyle = '#b0785d';
+          ctx.fillRect(gx + 2, gy + 3, cs - 4, cs - 6);
+          // Planting hole
+          ctx.fillStyle = '#462c2f';
+          ctx.fillRect(gx + cs * 0.35, gy + cs * 0.35, cs * 0.3, cs * 0.3);
         } else {
           // Vibrant Pasture Grass
           ctx.fillStyle = '#15803d';

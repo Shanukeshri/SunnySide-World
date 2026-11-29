@@ -948,16 +948,6 @@ export const ITEM_CATALOG: Record<ItemId, ItemDef> = {
     maxStack: 50,
     isPlaceable: true,
   },
-  roof_wood: {
-    id: "roof_wood",
-    name: "Sloped Wooden Roof",
-    category: "building",
-    description: "Sloped rooftop overhang completing house enclosures.",
-    icon: "🏠",
-    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/wood.png",
-    maxStack: 50,
-    isPlaceable: true,
-  },
   bed: {
     id: "bed",
     name: "Comfortable Wool Bed",
@@ -968,23 +958,13 @@ export const ITEM_CATALOG: Record<ItemId, ItemDef> = {
     maxStack: 5,
     isPlaceable: true,
   },
-  roof_terracotta: {
-    id: "roof_terracotta",
-    name: "Terracotta Clay Roof",
-    category: "building",
-    description: "Overhanging clay tile roof providing warm house protection.",
-    icon: "🏠",
-    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_01.png",
-    maxStack: 50,
-    isPlaceable: true,
-  },
   farm_soil: {
     id: "farm_soil",
     name: "Tilled Farmland Plot",
     category: "building",
     description: "Rich fertile tilled soil for planting seeds, watering, and growing crops.",
     icon: "🪴",
-    spritePath: "/tilled_soil.png",
+    spritePath: "/assets/crops/soil_04.png",
     maxStack: 99,
     isPlaceable: true,
   },
@@ -1029,43 +1009,43 @@ export const ITEM_CATALOG: Record<ItemId, ItemDef> = {
     isPlaceable: true,
   },
   // ── Placeable 3D Volumetric Blocks ──
-  block_stone: {
-    id: "block_stone",
-    name: "Cobblestone 3D Block",
+  block_grass: {
+    id: "block_grass",
+    name: "Grass Meadow 3D Block",
     category: "building",
-    description: "Volumetric 3D stone block. Stackable up to 4 tiers for castles, towers, and ramparts.",
-    icon: "🧱",
-    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png",
-    maxStack: 64,
-    isPlaceable: true,
-  },
-  block_wood: {
-    id: "block_wood",
-    name: "Timber 3D Block",
-    category: "building",
-    description: "Volumetric 3D timber plank block. Stackable for elevated wooden walkways and structures.",
-    icon: "🪵",
-    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/wood.png",
-    maxStack: 64,
-    isPlaceable: true,
-  },
-  block_dirt: {
-    id: "block_dirt",
-    name: "Earth 3D Block",
-    category: "building",
-    description: "Volumetric 3D earth block with lush grass crown. Stackable for terraforming and ramparts.",
+    description: "Volumetric 3D earth block with lush grass turf. Player-scale modular cube.",
     icon: "🌱",
     spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/seeds.png",
     maxStack: 64,
     isPlaceable: true,
   },
-  block_brick: {
-    id: "block_brick",
-    name: "Terracotta Brick 3D Block",
+  block_dirt: {
+    id: "block_dirt",
+    name: "Raw Earth 3D Block",
     category: "building",
-    description: "Volumetric 3D mortared brick block for fortified masonry structures.",
-    icon: "🧱",
-    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_01.png",
+    description: "Volumetric 3D fertile soil block. Stackable for terraforming and foundations.",
+    icon: "🟤",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/seeds.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_farmland: {
+    id: "block_farmland",
+    name: "Tilled Farm Soil 3D Block",
+    category: "building",
+    description: "Volumetric 3D furrowed farmland soil block ready for crop cultivation.",
+    icon: "🌾",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/seeds.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_sand: {
+    id: "block_sand",
+    name: "Golden Sand 3D Block",
+    category: "building",
+    description: "Volumetric 3D warm golden sand block with stratified sediment.",
+    icon: "🏖️",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png",
     maxStack: 64,
     isPlaceable: true,
   },
@@ -1079,13 +1059,123 @@ export const ITEM_CATALOG: Record<ItemId, ItemDef> = {
     maxStack: 64,
     isPlaceable: true,
   },
+  block_stone: {
+    id: "block_stone",
+    name: "Cobblestone 3D Block",
+    category: "building",
+    description: "Volumetric 3D stone block. Stackable for castles, towers, and ramparts.",
+    icon: "🧱",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_stone_slab: {
+    id: "block_stone_slab",
+    name: "Smooth Granite Slab 3D Block",
+    category: "building",
+    description: "Volumetric 3D polished stone slab for paved plazas and stately floors.",
+    icon: "🏛️",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_path: {
+    id: "block_path",
+    name: "Compacted Trail 3D Block",
+    category: "building",
+    description: "Volumetric 3D packed earthen road block with embedded river pebbles.",
+    icon: "🛤️",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_wood: {
+    id: "block_wood",
+    name: "Timber Planks 3D Block",
+    category: "building",
+    description: "Volumetric 3D timber plank block for wooden house walls and floors.",
+    icon: "🪵",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/wood.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_log: {
+    id: "block_log",
+    name: "Wood Bark Log 3D Block",
+    category: "building",
+    description: "Volumetric 3D tree trunk log with concentric rings and vertical bark.",
+    icon: "🌲",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/wood.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_brick: {
+    id: "block_brick",
+    name: "Terracotta Brick 3D Block",
+    category: "building",
+    description: "Volumetric 3D mortared brick block for chimneys, fireplaces, and houses.",
+    icon: "🧱",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_01.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_plaster: {
+    id: "block_plaster",
+    name: "White Cottage Stucco 3D Block",
+    category: "building",
+    description: "Volumetric 3D cream plaster house wall with dark oak baseboard trim.",
+    icon: "🏠",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_01.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
   block_glass: {
     id: "block_glass",
     name: "Reinforced Glass 3D Block",
     category: "building",
-    description: "Volumetric 3D translucent glass block with frosted framed edges.",
+    description: "Volumetric 3D translucent framed glass block with specular reflection.",
     icon: "🪟",
     spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_02.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_test: {
+    id: "block_test",
+    name: "Test 3D Block",
+    category: "building",
+    description: "Translucent 0.25 opacity 3D test block for spatial and depth verification.",
+    icon: "🧊",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_02.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_iron: {
+    id: "block_iron",
+    name: "Forged Iron Steel 3D Block",
+    category: "building",
+    description: "Volumetric 3D industrial riveted steel plate block with corner bolts.",
+    icon: "⚙️",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_01.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_gold: {
+    id: "block_gold",
+    name: "Treasury Gold 3D Block",
+    category: "building",
+    description: "Volumetric 3D solid gilded bullion block with radiant specular shine.",
+    icon: "🏆",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/UI/itemdisc_01.png",
+    maxStack: 64,
+    isPlaceable: true,
+  },
+  block_mossy_stone: {
+    id: "block_mossy_stone",
+    name: "Mossy Ruin Stone 3D Block",
+    category: "building",
+    description: "Volumetric 3D ancient weathered ruin stone covered in creeping moss.",
+    icon: "🗿",
+    spritePath: "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Elements/Crops/rock.png",
     maxStack: 64,
     isPlaceable: true,
   },
@@ -1446,14 +1536,6 @@ export const CRAFTING_RECIPES: Recipe[] = [
     category: "building",
   },
   {
-    id: "roof_wood",
-    name: "Sloped Wooden Roof",
-    result: "roof_wood",
-    count: 1,
-    ingredients: [{ item: "wood", count: 3 }],
-    category: "building",
-  },
-  {
     id: "fresh_bread",
     name: "Warm Oven Bread",
     result: "fresh_bread",
@@ -1655,14 +1737,6 @@ export const CRAFTING_RECIPES: Recipe[] = [
     category: "building",
   },
   {
-    id: "roof_wood",
-    name: "Sloped Wooden Roof",
-    result: "roof_wood",
-    count: 1,
-    ingredients: [{ item: "wood", count: 3 }],
-    category: "building",
-  },
-  {
     id: "fresh_bread",
     name: "Warm Oven Bread",
     result: "fresh_bread",
@@ -1698,14 +1772,6 @@ export const CRAFTING_RECIPES: Recipe[] = [
     ],
     requiresStation: "workbench",
     category: "survival",
-  },
-  {
-    id: "roof_terracotta",
-    name: "Terracotta Clay Roof (x2)",
-    result: "roof_terracotta",
-    count: 2,
-    ingredients: [{ item: "stone", count: 2 }],
-    category: "building",
   },
   {
     id: "farm_soil",
@@ -1987,17 +2053,42 @@ export class SurvivalEngine {
 
   public lifeformSpawner: LifeformSpawner;
   public isWorldGenMode = false;
+  public onTileModified?: (wx: number, wy: number) => void;
 
-  constructor(seed = 42891, isWorldGenMode = false, maxPhase = 10) {
+  public syncChunkBlocksAroundPlayer(px: number, py: number, radius = 4) {
+    const centerChunkX = Math.floor(px / CHUNK_SIZE);
+    const centerChunkY = Math.floor(py / CHUNK_SIZE);
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const chunk = this.worldManager.chunks.get(`${centerChunkX + dx},${centerChunkY + dy}`);
+        if (chunk && chunk.blocks && chunk.blocks.length > 0) {
+          for (const b of chunk.blocks) {
+            const key = `${b.x},${b.y},${b.z}`;
+            if (!this.blockMap.has(key)) {
+              this.placedBlocks.push(b);
+              this.blockMap.set(key, b);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  public isFlatWorld = false;
+
+  constructor(seed = 42891, isWorldGenMode = false, maxPhase = 10, isFlatWorld = false) {
     this.isWorldGenMode = isWorldGenMode;
+    const urlParams = typeof window !== "undefined" && window.location ? new URLSearchParams(window.location.search) : null;
+    this.isFlatWorld = isFlatWorld || urlParams?.get("flat") === "true" || (typeof window !== "undefined" && Boolean((window as any).isFlatWorldMode));
 
     // ── PHASE 1 & 2: World Generation & Farm Generation (via WorldManager & FarmGenerator) ──
     console.log("[LIFECYCLE PHASE 1: World Generation] Generating terrain chunks, biomes, road networks, water bodies, and village layouts...");
-    this.worldManager = new WorldManager(seed, maxPhase);
+    this.worldManager = new WorldManager(seed, maxPhase, this.isFlatWorld);
     this.lifeformSpawner = new LifeformSpawner(this.worldManager, seed);
     const spawnX = 55;
     const spawnY = 44;
     this.worldManager.updatePlayerLocation(spawnX, spawnY);
+    this.syncChunkBlocksAroundPlayer(spawnX, spawnY);
 
     const startVillage = this.worldManager.villages[0]?.data;
     const startVillageX = this.worldManager.villages[0]?.gridX ?? 0;
@@ -2118,7 +2209,7 @@ export class SurvivalEngine {
     this.inventory[0] = { item: "wood_wall", count: 32 };
     this.inventory[1] = { item: "wood_floor", count: 32 };
     this.inventory[2] = { item: "wood_door", count: 4 };
-    this.inventory[3] = { item: "roof_wood", count: 20 };
+    this.inventory[3] = { item: "stone_wall", count: 20 };
     this.inventory[4] = { item: "farm_soil", count: 32 };
     this.inventory[5] = { item: "farm_fence", count: 32 };
     this.inventory[6] = { item: "farm_gate", count: 4 };
@@ -2290,6 +2381,7 @@ export class SurvivalEngine {
 
     // 4. Update World Generation around player (Minecraft-style infinite chunks)
     this.worldManager.updatePlayerLocation(this.player.x, this.player.y);
+    this.syncChunkBlocksAroundPlayer(this.player.x, this.player.y);
 
     // Collect wild animals spawned as new chunks load
     this.lifeformSpawner.setNextEntityId(this.nextEntityId);
@@ -4026,11 +4118,54 @@ export class SurvivalEngine {
       }
     }
 
-    // 4.5 Check if clicking on a placed 3D block
+    // 4.5 Check if clicking on a placed 3D block or elevated terrain tile
     const clickTileX = Math.round(wx);
     const clickTileY = Math.round(wy);
-    const topBlock = this.getTopBlock(clickTileX, clickTileY);
+    let topBlock = this.getTopBlock(clickTileX, clickTileY);
+    if (!topBlock) {
+      const tile = this.worldManager.getTile(clickTileX, clickTileY);
+      if (tile && tile.elevation > 1) {
+        const topZ = tile.elevation - 2;
+        const mat = topZ > 0 ? "block_stone" : "block_dirt";
+        topBlock = {
+          id: `terrain_${clickTileX}_${clickTileY}_${topZ}`,
+          material: mat,
+          x: clickTileX,
+          y: clickTileY,
+          z: topZ,
+          health: 30,
+          maxHealth: 30,
+          isNatural: true,
+        };
+        this.placedBlocks.push(topBlock);
+        this.blockMap.set(`${clickTileX},${clickTileY},${topZ}`, topBlock);
+      }
+    }
     if (topBlock && Math.hypot(this.player.x - (topBlock.x + 0.5), this.player.y - (topBlock.y + 0.5)) <= 5.5) {
+      if (topBlock.material === "block_farmland" && activeItem && (activeItem === "seeds" || activeItem === "wheat" || activeItem === "cabbage" || activeItem === "carrot" || activeItem === "pumpkin")) {
+        const existingRes = this.worldManager.getResourceAt(topBlock.x + 0.5, topBlock.y + 0.5, 0.6);
+        if (!existingRes || existingRes.isDepleted) {
+          this.removeItem(activeItem, 1);
+          const cropSpecies = activeItem === "seeds" ? "carrot" : activeItem;
+          this.worldManager.addResourceToWorld({
+            id: this.worldManager.getResourceId(topBlock.x, topBlock.y),
+            type: "crop",
+            x: topBlock.x,
+            y: topBlock.y,
+            w: 1,
+            h: 1,
+            health: 5,
+            maxHealth: 5,
+            lootItem: cropSpecies as ItemId,
+            secondaryLoot: "seeds",
+            isDepleted: false,
+          });
+          GameAudio.playRustle();
+          this.emitWoodChips(topBlock.x + 0.5, topBlock.y + 0.5, "#22c55e");
+          this.addFloatingText(`Planted ${ITEM_CATALOG[activeItem]?.name || activeItem}! 🌱`, topBlock.x, topBlock.y - 0.5, "#22c55e");
+          return;
+        }
+      }
       if (activeItem && (activeItem.includes("hammer") || activeItem.includes("axe") || activeItem.includes("pickaxe") || activeItem.includes("shovel"))) {
         let power = 10;
         if (activeItem.includes("pickaxe") && (topBlock.material.includes("stone") || topBlock.material.includes("brick") || topBlock.material.includes("sandstone"))) power = 20;
@@ -4454,14 +4589,15 @@ export class SurvivalEngine {
     if (isFloorPiece && this.placedStructures.some((s) => s.x === tileX && s.y === tileY)) return false;
 
     const tile = this.worldManager.getTile(tileX, tileY);
-    const structType = pieceId as PlacedStructure["type"];
+    const structType = (pieceId === "windmill_kit" ? "windmill" : pieceId === "coracle_boat" ? "coracle" : pieceId) as PlacedStructure["type"];
+    const isWindmill = structType === "windmill";
     const struct: PlacedStructure = {
       id: this.nextEntityId++,
       type: structType,
       x: tileX,
       y: tileY,
-      w: 1,
-      h: 1,
+      w: isWindmill ? 3 : 1,
+      h: isWindmill ? 3 : 1,
       health: 25,
       maxHealth: 25,
       shakeTimer: 0,
@@ -4572,7 +4708,9 @@ export class SurvivalEngine {
     const rx = Math.round(x);
     const ry = Math.round(y);
     const top = this.getTopBlock(rx, ry);
-    return top ? top.z + 1 : 0;
+    if (top) return top.z + 1;
+    const tile = this.worldManager.getTile(rx, ry);
+    return tile.elevation && tile.elevation > 1 ? tile.elevation - 1 : 0;
   }
 
   public getTopBlock(x: number, y: number): Placed3DBlock | null {
@@ -4654,6 +4792,8 @@ export class SurvivalEngine {
     this.placedBlocks.push(block);
     this.blockMap.set(`${rx},${ry},${z}`, block);
 
+    this.onTileModified?.(rx, ry);
+
     GameAudio.playBuild();
     const particleColor =
       material.includes("stone") || material.includes("brick")
@@ -4728,9 +4868,24 @@ export class SurvivalEngine {
         }
       }
 
+      const tile = this.worldManager.getTile(rx, ry);
+      if (block.isNatural) {
+        const remainingTop = this.getTopBlock(rx, ry);
+        tile.elevation = remainingTop ? remainingTop.z + 2 : 1;
+      }
+
+      // Remove from chunk.blocks if natural terrain
+      const cx = Math.floor(rx / CHUNK_SIZE);
+      const cy = Math.floor(ry / CHUNK_SIZE);
+      const chunk = this.worldManager.chunks.get(`${cx},${cy}`);
+      if (chunk && chunk.blocks) {
+        chunk.blocks = chunk.blocks.filter((b) => !(b.x === rx && b.y === ry && b.z === z));
+      }
+      this.onTileModified?.(rx, ry);
+
       this.spawnDroppedItem(block.material, 1, rx + 0.5, ry + 0.5);
       GameAudio.playMine();
-      this.addFloatingText("Block Broken", rx, ry - 0.5 - z * 0.3, "#f59e0b");
+      this.addFloatingText("Block Dug (-1 Height)", rx, ry - 0.5 - z * 0.3, "#f59e0b");
     }
 
     if (!isRemote) {

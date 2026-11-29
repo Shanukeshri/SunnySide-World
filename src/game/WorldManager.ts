@@ -17,7 +17,7 @@ import {
 } from "../generation/SettlementGenerator";
 import { generateFarmlands } from "../generation/FarmlandGenerator";
 import { generateCropsForFarmlands } from "../generation/CropGenerator";
-import { ResourceNode, WorldRealmVillage, ItemId } from "./GameTypes";
+import { ResourceNode, WorldRealmVillage, ItemId, Placed3DBlock } from "./GameTypes";
 
 export const CHUNK_SIZE = 16; // 16x16 tiles per chunk
 export const VILLAGE_WIDTH = 110; // tiles
@@ -38,6 +38,7 @@ export interface WorldTile {
   inVillageId?: number;
   isDeepOcean?: boolean;
   isIslandShore?: boolean;
+  elevation: number; // 0 = water/sand, 1 = lowland plains (village/building area), 2 = elevated plateau, 3 = high mountain peak
 }
 
 export interface WorldChunk {
@@ -52,6 +53,7 @@ export interface WorldChunk {
   isCryptEntrance?: boolean;
   landmarks?: { type: string; x: number; y: number; isNeutral?: boolean }[];
   coracles?: { id: number; x: number; y: number }[];
+  blocks?: Placed3DBlock[];
 }
 
 // Deterministic Pseudo-Random Number Generator (Mulberry32)
@@ -107,6 +109,7 @@ export class WorldManager {
   private noiseTerrain: (x: number, y: number) => number;
   private noiseForest: (x: number, y: number) => number;
   private noiseWater: (x: number, y: number) => number;
+  private noiseElevation: (x: number, y: number) => number;
 
   public chunks = new Map<string, WorldChunk>();
   public villages: WorldRealmVillage[] = [];
@@ -125,13 +128,16 @@ export class WorldManager {
   private stampedVillages = new Set<number>();
 
   public maxPhase: number;
+  public isFlatWorld: boolean;
   
-  constructor(seed: number = 42891, maxPhase: number = 10) {
+  constructor(seed: number = 42891, maxPhase: number = 10, isFlatWorld: boolean = false) {
     this.seed = seed;
     this.maxPhase = maxPhase;
+    this.isFlatWorld = isFlatWorld;
     this.noiseTerrain = createNoise2D(seed);
     this.noiseForest = createNoise2D(seed + 101);
     this.noiseWater = createNoise2D(seed + 202);
+    this.noiseElevation = createNoise2D(seed + 9001);
 
     this.planRealmVillages();
   }
@@ -164,36 +170,38 @@ export class WorldManager {
     const v4X = v1X - 250;
     const v4Y = v1Y + 50;
 
-    this.villagePlannedSites = [
-      {
-        name: "Oakvale",
-        targetX: v1X,
-        targetY: v1Y,
-        seed: this.seed,
-        generated: false,
-      },
-      {
-        name: "Riverwood",
-        targetX: v2X,
-        targetY: v2Y,
-        seed: this.seed + 1111,
-        generated: false,
-      },
-      {
-        name: "Sunhaven",
-        targetX: v3X,
-        targetY: v3Y,
-        seed: this.seed + 2222,
-        generated: false,
-      },
-      {
-        name: "Pinecrest",
-        targetX: v4X,
-        targetY: v4Y,
-        seed: this.seed + 3333,
-        generated: false,
-      },
-    ];
+    this.villagePlannedSites = this.isFlatWorld
+      ? []
+      : [
+          {
+            name: "Oakvale",
+            targetX: v1X,
+            targetY: v1Y,
+            seed: this.seed,
+            generated: false,
+          },
+          {
+            name: "Riverwood",
+            targetX: v2X,
+            targetY: v2Y,
+            seed: this.seed + 1111,
+            generated: false,
+          },
+          {
+            name: "Sunhaven",
+            targetX: v3X,
+            targetY: v3Y,
+            seed: this.seed + 2222,
+            generated: false,
+          },
+          {
+            name: "Pinecrest",
+            targetX: v4X,
+            targetY: v4Y,
+            seed: this.seed + 3333,
+            generated: false,
+          },
+        ];
   }
 
   /**
@@ -215,6 +223,8 @@ export class WorldManager {
         this.getOrCreateChunk(cx, cy);
       }
     }
+
+    if (this.isFlatWorld) return;
 
     // 2. Check if player is moving towards any ungenerated village site
     for (const site of this.villagePlannedSites) {
@@ -487,6 +497,7 @@ export class WorldManager {
         if (isFeature || isUnderStructure) {
           const tile = this.getTile(wx, wy);
           tile.inVillageId = v.id;
+          tile.elevation = vCell.isWater && !vCell.isBridge ? 0 : 1;
 
           if (isFeature) {
             tile.terrain = vCell.terrain;
@@ -736,20 +747,60 @@ export class WorldManager {
     }
 
     // Populate natural resources (trees, rocks, bushes) in wilderness
-    this.populateChunkResources(chunk);
+    if (!this.isFlatWorld) {
+      this.populateChunkResources(chunk);
+    }
 
     chunk.isGenerated = true;
     this.chunks.set(key, chunk);
 
     // Check if an existing village overlaps this chunk, and stamp if needed
-    for (const v of this.villages) {
-      if (
-        chunkX * CHUNK_SIZE + CHUNK_SIZE >= v.gridX &&
-        chunkX * CHUNK_SIZE <= v.gridX + v.width &&
-        chunkY * CHUNK_SIZE + CHUNK_SIZE >= v.gridY &&
-        chunkY * CHUNK_SIZE <= v.gridY + v.height
-      ) {
-        this.stampVillageIntoChunks(v);
+    if (!this.isFlatWorld) {
+      for (const v of this.villages) {
+        if (
+          chunkX * CHUNK_SIZE + CHUNK_SIZE >= v.gridX &&
+          chunkX * CHUNK_SIZE <= v.gridX + v.width &&
+          chunkY * CHUNK_SIZE + CHUNK_SIZE >= v.gridY &&
+          chunkY * CHUNK_SIZE <= v.gridY + v.height
+        ) {
+          this.stampVillageIntoChunks(v);
+        }
+      }
+    }
+
+    // Generate stackable 3D terrain blocks for elevated plateaus
+    chunk.blocks = [];
+    if (!this.isFlatWorld) {
+      for (let ty = 0; ty < CHUNK_SIZE; ty++) {
+        for (let tx = 0; tx < CHUNK_SIZE; tx++) {
+          const tile = chunk.tiles[ty][tx];
+          const worldX = chunkX * CHUNK_SIZE + tx;
+          const worldY = chunkY * CHUNK_SIZE + ty;
+          if (tile.elevation >= 2 && !tile.isWater && !tile.isRoad) {
+            chunk.blocks.push({
+              id: `terrain_${worldX}_${worldY}_0`,
+              material: "block_dirt",
+              x: worldX,
+              y: worldY,
+              z: 0,
+              health: 30,
+              maxHealth: 30,
+              isNatural: true,
+            });
+          }
+          if (tile.elevation >= 3 && !tile.isWater && !tile.isRoad) {
+            chunk.blocks.push({
+              id: `terrain_${worldX}_${worldY}_1`,
+              material: "block_dirt",
+              x: worldX,
+              y: worldY,
+              z: 1,
+              health: 30,
+              maxHealth: 30,
+              isNatural: true,
+            });
+          }
+        }
       }
     }
 
@@ -795,6 +846,16 @@ export class WorldManager {
    * broad ocean channels, and expansive on-land lakes.
    */
   private generateWildernessTile(x: number, y: number): WorldTile {
+    if (this.isFlatWorld) {
+      return {
+        terrain: "grass_textured_01",
+        isWater: false,
+        isRoad: false,
+        isFarm: false,
+        isBlocked: false,
+        elevation: 1,
+      };
+    }
     const isOnHighway = this.isPointOnHighway(x, y);
 
     // 1. Proximity to nearest village settlement (organic distance with continuous noise wobble)
@@ -839,6 +900,7 @@ export class WorldManager {
           isBridge: true,
           isFarm: false,
           isBlocked: false,
+          elevation: 1,
         };
       }
       return {
@@ -848,6 +910,7 @@ export class WorldManager {
         isBridge: false,
         isFarm: false,
         isBlocked: false,
+        elevation: 1,
       };
     }
 
@@ -861,6 +924,7 @@ export class WorldManager {
         isFarm: false,
         isBlocked: true,
         isDeepOcean,
+        elevation: 0,
       };
     }
 
@@ -873,6 +937,7 @@ export class WorldManager {
         isFarm: false,
         isBlocked: false,
         isIslandShore: true,
+        elevation: 0,
       };
     }
 
@@ -886,6 +951,7 @@ export class WorldManager {
         isFarm: false,
         isBlocked: true,
         isDeepOcean: false,
+        elevation: 0,
       };
     }
     // Sand beach rim around expansive on-land lakes
@@ -896,6 +962,7 @@ export class WorldManager {
         isRoad: false,
         isFarm: false,
         isBlocked: false,
+        elevation: 0,
       };
     }
 
@@ -916,12 +983,28 @@ export class WorldManager {
       ? `grass_textured_0${(grassIndex % 3) + 4}`
       : `grass_textured_0${grassIndex}`;
 
+    // Organic elevation generation: creates naturally shaped plateau chunks
+    // Lowland plains (elevation 1) cover the majority of space so players have ample flat building room
+    // Elevated plateaus (elevation 2) and scenic mountain ridges (elevation 3) form organic highlands
+    let elevation = 1;
+    if (organicDist > 28) {
+      // Smoothly transition outward from the core village plains
+      const fade = Math.min(1.0, (organicDist - 28) / 24);
+      const eNoise = (this.noiseElevation(x * 0.035, y * 0.035) + 0.35 * this.noiseTerrain(x * 0.07, y * 0.07)) * fade;
+      if (eNoise > 0.42) {
+        elevation = 3; // Mountain peaks & high vantages
+      } else if (eNoise > 0.16) {
+        elevation = 2; // Elevated plateaus & hills
+      }
+    }
+
     return {
       terrain,
       isWater: false,
       isRoad: false,
       isFarm: false,
       isBlocked: false,
+      elevation,
     };
   }
 
@@ -1174,8 +1257,17 @@ export class WorldManager {
         isRoad: false,
         isFarm: false,
         isBlocked: false,
+        elevation: 1,
       }
     );
+  }
+
+  public getElevation(wx: number, wy: number): number {
+    return this.getTile(wx, wy).elevation ?? 1;
+  }
+
+  public setElevation(wx: number, wy: number, elev: number) {
+    this.getTile(wx, wy).elevation = elev;
   }
 
   /**

@@ -11084,8 +11084,6 @@ export const MASTER_ALIAS_MAP: Record<string, string> = {
   "water": "ui_water",
   "terrain:shore": "terrain_tile_shore",
   "shore": "terrain_tile_shore",
-  "/tilled_soil.png": "tilled_soil",
-  "/assets/tilled_soil.png": "tilled_soil",
   "/assets/crops/beetroot_05.png": "crop_beetroot_05",
   "beetroot_05": "element_beetroot_05",
   "crops/beetroot_05.png": "crop_beetroot_05",
@@ -13018,7 +13016,7 @@ export function initMasterTilesheetUiIcons(): void {
   const updateImages = () => {
     document.querySelectorAll<HTMLImageElement>('img[src]').forEach((img) => {
       const src = img.getAttribute('src');
-      if (src && !src.startsWith('data:') && (src.includes('/assets/') || src.includes('Sunnyside') || src.includes('tilled_soil') || src.includes('houses.png'))) {
+      if (src && !src.startsWith('data:') && (src.includes('/assets/') || src.includes('Sunnyside') || src.includes('houses.png'))) {
         const dUrl = getAtlasDataUrl(src);
         if (dUrl) img.src = dUrl;
       }
