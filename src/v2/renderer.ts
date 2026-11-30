@@ -464,11 +464,13 @@ export class RendererV2 {
   ): void {
     const { ctx } = this;
     const hash = Math.abs((Math.sin(x * 17.13 + y * 31.41) * 43758.5453) % 1);
+    // Smooth low-frequency shade factor (0.0 to 1.0) to avoid per-tile checkerboards
+    const smoothShade = (Math.sin(x * 0.22 + y * 0.14) * Math.cos(y * 0.22 - x * 0.11) + 1) * 0.5;
 
     switch (cell.biome) {
       case 'autumn_forest': {
-        // Warm golden-green grass with fallen red/orange leaves
-        ctx.fillStyle = hash > 0.5 ? '#65a30d' : '#4d7c0f';
+        // Unified warm golden-green grass with subtle organic shade gradient
+        ctx.fillStyle = '#5b9610';
         ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
 
         if (hash > 0.65) {
@@ -478,7 +480,7 @@ export class RendererV2 {
         break;
       }
       case 'swamp_ruins': {
-        ctx.fillStyle = hash > 0.5 ? '#1c3d2b' : '#143022';
+        ctx.fillStyle = '#183626';
         ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
         if (hash > 0.7) {
           ctx.fillStyle = '#065f46';
@@ -487,7 +489,7 @@ export class RendererV2 {
         break;
       }
       case 'desert_badlands': {
-        ctx.fillStyle = hash > 0.5 ? '#d97706' : '#b45309';
+        ctx.fillStyle = '#c86b0a';
         ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
         if (hash > 0.6) {
           ctx.fillStyle = '#78350f';
@@ -496,8 +498,8 @@ export class RendererV2 {
         break;
       }
       case 'crystal_grove': {
-        // Deep magical purple turf with sparkling amethyst glints
-        ctx.fillStyle = hash > 0.5 ? '#6d28d9' : '#5b21b6';
+        // Unified magical purple turf with sparkling amethyst glints
+        ctx.fillStyle = '#6424c7';
         ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
 
         if (hash > 0.6) {
@@ -507,7 +509,8 @@ export class RendererV2 {
         break;
       }
       case 'mountain_ridge': {
-        this.drawSpriteOrFallback('stone_rock_surface', px, py, '#64748b');
+        const shadeIdx = Math.min(3, Math.floor(smoothShade * 4));
+        this.drawSpriteOrFallback(`stone_rock_surface_shade_${shadeIdx}`, px, py, '#64748b');
         break;
       }
       case 'lush_meadow':
@@ -531,6 +534,12 @@ export class RendererV2 {
         }
         break;
       }
+    }
+
+    // Apply subtle low-frequency darkness shade gradient overlay for organic variation
+    if (smoothShade > 0.2) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${(smoothShade * 0.11).toFixed(3)})`;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
     }
   }
 

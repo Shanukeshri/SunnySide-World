@@ -247,6 +247,36 @@ export class AssetManagerV2 {
     this.createOreVariant('ore_gold', [255, 215, 45], [215, 175, 20]);
     this.createRoofVariant('roof_terracotta');
     this.createPlankVariant('wood_wall_texture');
+
+    // 7. Darkness Shade Gradient Variations for existing assets
+    this.createShadeGradientVariants('stone_rock_surface');
+    this.createShadeGradientVariants('wood_wall_texture');
+  }
+
+  /**
+   * Duplicates an existing cached asset and applies 4 subtle darkness shade
+   * gradient overlays (_shade_0 .. _shade_3) for organic surface variation.
+   */
+  private createShadeGradientVariants(baseId: string): void {
+    const base = this.canvasCache.get(baseId);
+    if (!base) return;
+    const alphas = [0.0, 0.05, 0.1, 0.16];
+    for (let i = 0; i < alphas.length; i++) {
+      const c = document.createElement('canvas');
+      c.width = base.width;
+      c.height = base.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) continue;
+      ctx.drawImage(base, 0, 0);
+      if (alphas[i] > 0) {
+        const grad = ctx.createLinearGradient(0, 0, base.width, base.height);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${alphas[i] * 0.6})`);
+        grad.addColorStop(1, `rgba(0, 0, 0, ${alphas[i]})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, base.width, base.height);
+      }
+      this.canvasCache.set(`${baseId}_shade_${i}`, c);
+    }
   }
 
   private createTintedTree(
