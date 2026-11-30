@@ -1,0 +1,406 @@
+import { BlockMap, CHUNK_SIZE, chunkKey, PlaceResult } from './blocks';
+import { populateChunkFeatures, populateChunkFlora } from './buildings';
+import { createSeedStreams, fbm3D, hash3D, SeedStreams } from './rng';
+import { computeSlopeForCell, SEA_LEVEL } from './terrain';
+import {
+  BiomeType,
+  BlockSource,
+  BlockType,
+  ChunkData,
+  PropRecord,
+  StructureRecord,
+  SurfaceQueryResult,
+  TerrainCell,
+  WaterType,
+} from './types';
+import { generateChunkTerrainWithWater } from './water';
+
+export interface TraversalResult {
+  walkable: boolean;
+  reason: 'flat' | 'step_up' | 'step_down' | 'cliff_wall' | 'stairs' | 'ladder' | 'deep_water';
+  fromZ: number;
+  toZ: number;
+  deltaZ: number;
+}
+
+export function getTestElevationData(x: number, y: number): {
+  height: number;
+  biome: BiomeType;
+  surfaceMaterial: BlockType;
+} {
+  // 1. Deep Valley (Z = 0): x: 4..7, y: 14..17
+  if (x >= 4 && x <= 7 && y >= 14 && y <= 17) {
+    return { height: 0, biome: 'mountain_ridge', surfaceMaterial: 'stone' };
+  }
+  // 2. Small Hill (Z = 2): x: 11..14, y: 14..17
+  if (x >= 11 && x <= 14 && y >= 14 && y <= 17) {
+    return { height: 2, biome: 'lush_meadow', surfaceMaterial: 'grass' };
+  }
+  // 3. Medium Hill (Z = 4): x: 18..21, y: 14..17
+  if (x >= 18 && x <= 21 && y >= 14 && y <= 17) {
+    return { height: 4, biome: 'autumn_forest', surfaceMaterial: 'grass' };
+  }
+  // 4. High Plateau (Z = 6): x: 25..28, y: 14..17
+  if (x >= 25 && x <= 28 && y >= 14 && y <= 17) {
+    return { height: 6, biome: 'mountain_ridge', surfaceMaterial: 'stone' };
+  }
+  // 5. Dramatic Cliff: Height 8 immediately adjacent to Height 2
+  // Top: x: 18..22, y: 5..8 -> Height 8
+  // Bottom: x: 18..22, y: 9..11 -> Height 2
+  // Drop at boundary y=8 -> y=9 is exactly diffS = 8 - 2 = 6!
+  if (x >= 18 && x <= 22 && y >= 5 && y <= 8) {
+    return { height: 8, biome: 'mountain_ridge', surfaceMaterial: 'stone' };
+  }
+  if (x >= 18 && x <= 22 && y >= 9 && y <= 11) {
+    return { height: 2, biome: 'lush_meadow', surfaceMaterial: 'grass' };
+  }
+  // 6. Mountain (Z = 10): x: 26..30, y: 5..8
+  if (x >= 26 && x <= 30 && y >= 5 && y <= 8) {
+    return { height: 10, biome: 'mountain_ridge', surfaceMaterial: 'stone' };
+  }
+  // 7. Stepped Terraces (Consecutive 1-level steps Z = 6 -> 5 -> 4 -> 3 -> 2 -> 1)
+  if (x >= 4 && x <= 8 && y >= 5 && y <= 10) {
+    const h = 11 - y; // y=5 -> 6, y=6 -> 5, y=7 -> 4, y=8 -> 3, y=9 -> 2, y=10 -> 1
+    return {
+      height: h,
+      biome: h >= 5 ? 'mountain_ridge' : 'lush_meadow',
+      surfaceMaterial: h >= 5 ? 'stone' : 'grass',
+    };
+  }
+  // Default: Flat ground (Z = 1)
+  return { height: 1, biome: 'lush_meadow', surfaceMaterial: 'grass' };
+}
+
+export class WorldV2 {
+  public seed: string;
+  public flatMode: boolean;
+  public testHeightsMode = false;
+  public streams: SeedStreams;
+  public blockMap = new BlockMap();
+  public chunks = new Map<string, ChunkData>();
+  public structures = new Map<string, StructureRecord>();
+  public props = new Map<string, PropRecord>();
+
+  constructor(seed = 'minecraft-rpg-world', flatMode = false, testHeightsMode = false) {
+    this.seed = seed;
+    this.flatMode = flatMode;
+    this.testHeightsMode = testHeightsMode;
+    this.streams = createSeedStreams(seed);
+  }
+
+  regenerate(seed: string, flatMode: boolean, testHeightsMode?: boolean): void {
+    this.seed = seed;
+    this.flatMode = flatMode;
+    if (testHeightsMode !== undefined) {
+      this.testHeightsMode = testHeightsMode;
+    }
+    this.streams = createSeedStreams(seed);
+    this.blockMap.clear();
+    this.chunks.clear();
+    this.structures.clear();
+    this.props.clear();
+  }
+
+  ensureChunksAround(centerTileX: number, centerTileY: number, radiusChunks = 2): void {
+    const ccx = Math.floor(centerTileX / CHUNK_SIZE);
+    const ccy = Math.floor(centerTileY / CHUNK_SIZE);
+
+    for (let dy = -radiusChunks; dy <= radiusChunks; dy++) {
+      for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
+        this.getOrCreateChunk(ccx + dx, ccy + dy);
+      }
+    }
+  }
+
+  getOrCreateChunk(cx: number, cy: number): ChunkData {
+    const key = chunkKey(cx, cy);
+    const existing = this.chunks.get(key);
+    if (existing) return existing;
+
+    if (this.testHeightsMode) {
+      return this.generateHeightsTestChunk(cx, cy);
+    }
+
+    // 1. Terrain + Water hydrology with halo
+    const cells = generateChunkTerrainWithWater(cx, cy, this.streams, this.flatMode);
+
+    // 2. Compute slopes and cliff transitions
+    const getLocalHeight = (wx: number, wy: number): number => {
+      const lx = wx - cx * CHUNK_SIZE;
+      const ly = wy - cy * CHUNK_SIZE;
+      if (lx >= 0 && ly >= 0 && lx < CHUNK_SIZE && ly < CHUNK_SIZE) {
+        return cells[ly * CHUNK_SIZE + lx].height;
+      }
+      return cells[0].height;
+    };
+    for (const cell of cells) {
+      computeSlopeForCell(cell, getLocalHeight);
+    }
+
+    // 3. Volumetric block construction with 3D caves and ore veins
+    for (const cell of cells) {
+      const h = cell.height;
+      for (let z = 0; z < h; z++) {
+        // Sample 3D cave noise below surface
+        const isCaveLevel = !this.flatMode && z < h - 2 && z >= 2;
+        if (isCaveLevel) {
+          const caveNoise = fbm3D(
+            cell.x * 0.055,
+            cell.y * 0.055,
+            z * 0.075,
+            this.streams.caves,
+            3
+          );
+          if (caveNoise > 0.44) {
+            // Air pocket carved by cave system
+            continue;
+          }
+        }
+
+        // Determine geological material layer
+        let mat: BlockType = 'stone';
+        if (z === h - 1) {
+          mat = cell.surfaceMaterial;
+        } else if (z >= h - 3) {
+          mat =
+            cell.biome === 'desert_badlands' || cell.biome === 'beach'
+              ? 'sand'
+              : cell.biome === 'crystal_grove'
+              ? 'stone'
+              : 'dirt';
+        } else {
+          // Deep stone layer: check for clustered ore deposits
+          const oreHash = hash3D(cell.x, cell.y, z, this.streams.ores);
+          if (z <= 5 && oreHash > 0.965) {
+            mat = 'ore_gold';
+          } else if (z <= 11 && oreHash > 0.93) {
+            mat = 'ore_iron';
+          } else if (z <= 16 && oreHash > 0.88) {
+            mat = 'ore_coal';
+          }
+        }
+
+        this.blockMap.batchPlaceBlock(mat, cell.x, cell.y, z, 'terrain');
+      }
+    }
+
+    // 4. Landmarks, winding paths, bridges, piers, cave mouths, cliff ladders
+    const { structures, props: featureProps } = populateChunkFeatures(
+      cx,
+      cy,
+      cells,
+      this.blockMap,
+      this.streams,
+      this.flatMode
+    );
+    for (const s of structures) {
+      this.structures.set(s.id, s);
+    }
+
+    // 5. Clustered flora (autumn trees, weeping willows, cacti, amethyst crystals, stumps, logs)
+    const floraProps = populateChunkFlora(
+      cx,
+      cy,
+      cells,
+      this.blockMap,
+      this.streams,
+      this.flatMode
+    );
+
+    const chunkProps = [...featureProps, ...floraProps];
+    for (const p of chunkProps) {
+      this.props.set(p.id, p);
+    }
+
+    // 6. Apply saved player modifications
+    this.blockMap.applyPlayerEditsForChunk(cx, cy);
+
+    const chunk: ChunkData = { cx, cy, key, cells, props: chunkProps, dirty: false };
+    this.chunks.set(key, chunk);
+    return chunk;
+  }
+
+  getTerrainCell(x: number, y: number): TerrainCell | null {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    let chunk = this.chunks.get(chunkKey(cx, cy));
+    if (!chunk) {
+      chunk = this.getOrCreateChunk(cx, cy);
+    }
+    const lx = x - cx * CHUNK_SIZE;
+    const ly = y - cy * CHUNK_SIZE;
+    return chunk.cells[ly * CHUNK_SIZE + lx] ?? null;
+  }
+
+  canTraverse(fromX: number, fromY: number, toX: number, toY: number): TraversalResult {
+    const fromCell = this.getTerrainCell(fromX, fromY);
+    const toCell = this.getTerrainCell(toX, toY);
+    const fromZ = fromCell ? (fromCell.waterLevel > 0 ? fromCell.waterLevel : fromCell.height) : 1;
+    const toZ = toCell ? (toCell.waterLevel > 0 ? toCell.waterLevel : toCell.height) : 1;
+    const deltaZ = toZ - fromZ;
+
+    // Check if cliff ladder or wooden stairs exist to bridge the levels
+    const fromBlock = this.blockMap.getBlock(fromX, fromY, fromZ);
+    const toBlock = this.blockMap.getBlock(toX, toY, toZ);
+    const ladderBlock =
+      this.blockMap.getBlock(fromX, fromY, fromZ - 1) ||
+      this.blockMap.getBlock(toX, toY, toZ - 1) ||
+      this.blockMap.getBlock(toX, toY, fromZ);
+
+    if (
+      fromBlock?.type === 'cliff_ladder' ||
+      toBlock?.type === 'cliff_ladder' ||
+      ladderBlock?.type === 'cliff_ladder' ||
+      fromBlock?.type === 'bridge' ||
+      toBlock?.type === 'bridge'
+    ) {
+      return { walkable: true, reason: 'ladder', fromZ, toZ, deltaZ };
+    }
+
+    // Check deep water
+    if (toCell && toCell.waterLevel > 0 && toCell.waterType !== 'pond' && toCell.waterType !== 'none') {
+      return { walkable: false, reason: 'deep_water', fromZ, toZ, deltaZ };
+    }
+
+    // Check height difference
+    if (deltaZ === 0) {
+      return { walkable: true, reason: 'flat', fromZ, toZ, deltaZ };
+    }
+    if (deltaZ === 1) {
+      return { walkable: true, reason: 'step_up', fromZ, toZ, deltaZ };
+    }
+    if (deltaZ === -1) {
+      return { walkable: true, reason: 'step_down', fromZ, toZ, deltaZ };
+    }
+
+    // Height difference >= 2 or <= -2: Impassable cliff wall
+    return { walkable: false, reason: 'cliff_wall', fromZ, toZ, deltaZ };
+  }
+
+  getSurfaceAt(x: number, y: number): SurfaceQueryResult {
+    const cell = this.getTerrainCell(x, y);
+    return this.blockMap.getSurfaceAt(x, y, cell?.waterLevel ?? 0);
+  }
+
+  placeBlock(
+    type: BlockType,
+    x: number,
+    y: number,
+    z: number,
+    source: BlockSource = 'player'
+  ): PlaceResult {
+    const cell = this.getTerrainCell(x, y);
+    return this.blockMap.placeBlock(type, x, y, z, source, {
+      waterLevel: cell?.waterLevel ?? 0,
+    });
+  }
+
+  removeTopBlock(x: number, y: number, source: BlockSource = 'player'): boolean {
+    const topZ = this.blockMap.getColumnTopZ(x, y);
+    if (topZ < 0) return false;
+    return this.blockMap.removeBlock(x, y, topZ, source);
+  }
+
+  private generateHeightsTestChunk(cx: number, cy: number): ChunkData {
+    const key = chunkKey(cx, cy);
+    const cells: TerrainCell[] = [];
+
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const x = cx * CHUNK_SIZE + lx;
+        const y = cy * CHUNK_SIZE + ly;
+
+        const data = getTestElevationData(x, y);
+
+        cells.push({
+          x,
+          y,
+          height: data.height,
+          baseHeight: data.height,
+          temperature: 0.5,
+          moisture: 0.5,
+          biome: data.biome,
+          surfaceMaterial: data.surfaceMaterial,
+          slope: 0,
+          slopeClass: 'flat',
+          flowAccumulation: 0,
+          flowDir: null,
+          waterType: 'none',
+          waterLevel: 0,
+          hasPond: false,
+          hasPier: false,
+        });
+      }
+    }
+
+    // Compute slope classes using consistent pure function across chunk boundaries
+    for (const cell of cells) {
+      computeSlopeForCell(cell, (wx, wy) => getTestElevationData(wx, wy).height);
+    }
+
+    // Volumetric block columns
+    for (const cell of cells) {
+      const h = cell.height;
+      for (let z = 0; z < h; z++) {
+        let mat: BlockType = 'stone';
+        if (z === h - 1) {
+          mat = cell.surfaceMaterial;
+        } else if (z >= h - 3) {
+          mat = 'dirt';
+        } else {
+          mat = 'stone';
+        }
+        this.blockMap.batchPlaceBlock(mat, cell.x, cell.y, z, 'terrain');
+      }
+    }
+
+    // Surveyor marker props to verify elevation positioning & depth sorting
+    const testProps: PropRecord[] = [];
+    const addMarker = (id: string, mx: number, my: number, mz: number) => {
+      const mcx = Math.floor(mx / CHUNK_SIZE);
+      const mcy = Math.floor(my / CHUNK_SIZE);
+      if (mcx === cx && mcy === cy) {
+        testProps.push({
+          id,
+          type: 'marker_post',
+          x: mx,
+          y: my,
+          z: mz,
+          spriteId: 'prop_marker_post',
+          w: 16,
+          h: 24,
+          anchorX: 0.5,
+          anchorY: 0.9,
+          solid: false,
+        });
+      }
+    };
+
+    // Place Stage 1 verification markers across each elevation feature
+    addMarker('marker_flat_1', 2, 15, 1);
+    addMarker('marker_valley_0', 5, 15, 0);
+    addMarker('marker_hill_2', 12, 15, 2);
+    addMarker('marker_hill_4', 19, 15, 4);
+    addMarker('marker_plateau_6', 26, 15, 6);
+    addMarker('marker_cliff_top_8', 20, 6, 8);
+    addMarker('marker_cliff_base_2', 20, 10, 2);
+    addMarker('marker_mountain_10', 28, 6, 10);
+    addMarker('marker_occluded_behind_cliff', 20, 3, 1); // Behind Z=8 cliff to verify occlusion
+
+    // Place wooden stairs on stepped terrace at x: 6, y: 6..9
+    if (cx === 0 && cy === 0) {
+      this.blockMap.placeBlock('cliff_ladder', 6, 9, 2, 'system');
+      this.blockMap.placeBlock('cliff_ladder', 6, 8, 3, 'system');
+      this.blockMap.placeBlock('cliff_ladder', 6, 7, 4, 'system');
+      this.blockMap.placeBlock('cliff_ladder', 6, 6, 5, 'system');
+    }
+
+    for (const p of testProps) {
+      this.props.set(p.id, p);
+    }
+
+    const chunk: ChunkData = { cx, cy, key, cells, props: testProps, dirty: false };
+    this.chunks.set(key, chunk);
+    return chunk;
+  }
+}

@@ -18,6 +18,13 @@ import {
 import { generateFarmlands } from "../generation/FarmlandGenerator";
 import { generateCropsForFarmlands } from "../generation/CropGenerator";
 import { ResourceNode, WorldRealmVillage, ItemId, Placed3DBlock } from "./GameTypes";
+import { HeightmapGenerator } from "../generation/HeightmapGenerator";
+import { BiomeGenerator } from "../generation/BiomeGenerator";
+import { TerrainGenerator } from "../generation/TerrainGenerator";
+import { RiverGenerator } from "../generation/hydrology/RiverGenerator";
+import { WaterTile } from "../generation/hydrology/WaterTypes";
+import { HouseGenerator, StructureIdentity } from "../generation/structures/HouseGenerator";
+import { BlueprintKind } from "../generation/structures/BuildingBlueprints";
 
 export const CHUNK_SIZE = 16; // 16x16 tiles per chunk
 export const VILLAGE_WIDTH = 110; // tiles
@@ -129,6 +136,11 @@ export class WorldManager {
 
   public maxPhase: number;
   public isFlatWorld: boolean;
+  public heightmapGen: HeightmapGenerator;
+  public biomeGen: BiomeGenerator;
+  public terrainGen: TerrainGenerator;
+  public riverGen: RiverGenerator;
+  public structures = new Map<string, StructureIdentity>();
   
   constructor(seed: number = 42891, maxPhase: number = 10, isFlatWorld: boolean = false) {
     this.seed = seed;
@@ -138,6 +150,14 @@ export class WorldManager {
     this.noiseForest = createNoise2D(seed + 101);
     this.noiseWater = createNoise2D(seed + 202);
     this.noiseElevation = createNoise2D(seed + 9001);
+
+    this.heightmapGen = new HeightmapGenerator(seed);
+    this.biomeGen = new BiomeGenerator();
+    this.terrainGen = new TerrainGenerator();
+    this.riverGen = new RiverGenerator(seed, this.heightmapGen);
+    if (!isFlatWorld) {
+      this.riverGen.generateRegionRivers(-128, -128, 128, 128, 8);
+    }
 
     this.planRealmVillages();
   }
@@ -534,19 +554,15 @@ export class WorldManager {
           this.getTile(doorStepWx, doorStepWy).isBlocked = false;
         }
       } else {
-        for (let dy = 0; dy < house.footprintH; dy++) {
-          for (let dx = 0; dx < house.footprintW; dx++) {
-            const wx = startX + house.x + dx;
-            const wy = startY + house.y + dy;
-            const isDoorway =
-              dy === house.footprintH - 1 &&
-              dx === Math.floor(house.footprintW / 2);
-            if (!isDoorway) {
-              this.getTile(wx, wy).isBlocked = true;
-            }
-          }
-        }
+        const kinds: BlueprintKind[] = ["wooden_cottage", "stone_house", "farmhouse", "workshop"];
+        const kind = kinds[(house.x + house.y) % kinds.length];
+        this.stampProceduralHouse(`house_${v.id}_${house.x}_${house.y}`, startX + house.x, startY + house.y, 0, kind);
       }
+    }
+
+    // Stamp a procedural block-built house near the village outskirts so block-based houses are always present
+    if (v.id === 1 && !this.structures.has("outskirt_cottage_1")) {
+      this.stampProceduralHouse("outskirt_cottage_1", startX + 10, startY + 10, 0, "wooden_cottage");
     }
 
     // Fences use precise continuous thin hull collision via isBlockedByFence
@@ -666,6 +682,42 @@ export class WorldManager {
     }
   }
 
+  public stampProceduralHouse(
+    id: string,
+    originX: number,
+    originY: number,
+    baseZ: number,
+    kind: BlueprintKind
+  ): StructureIdentity {
+    const { blocks, identity } = HouseGenerator.generateHouse(id, originX, originY, baseZ, kind);
+    this.structures.set(id, identity);
+
+    // Flatten footprint and stamp blocks into their respective chunks
+    for (let dy = 0; dy < identity.depth; dy++) {
+      for (let dx = 0; dx < identity.width; dx++) {
+        const tile = this.getTile(originX + dx, originY + dy);
+        tile.elevation = Math.max(1, baseZ + 1);
+        tile.isWater = false;
+      }
+    }
+
+    for (const b of blocks) {
+      const cx = Math.floor(b.x / CHUNK_SIZE);
+      const cy = Math.floor(b.y / CHUNK_SIZE);
+      const chunk = this.getOrCreateChunk(cx, cy);
+      if (!chunk.blocks) chunk.blocks = [];
+      const exists = chunk.blocks.some((eb) => eb.x === b.x && eb.y === b.y && eb.z === b.z);
+      if (!exists) {
+        chunk.blocks.push(b);
+      }
+      if (b.z === baseZ + 1) {
+        this.getTile(b.x, b.y).isBlocked = true;
+      }
+    }
+
+    return identity;
+  }
+
   public addResourceToWorld(res: ResourceNode) {
     const cx = Math.floor(res.x / CHUNK_SIZE);
     const cy = Math.floor(res.y / CHUNK_SIZE);
@@ -768,37 +820,37 @@ export class WorldManager {
       }
     }
 
-    // Generate stackable 3D terrain blocks for elevated plateaus
-    chunk.blocks = [];
+    // Unified block column & hydrology integration (preserving any stamped structure blocks)
+    if (!chunk.blocks) chunk.blocks = [];
     if (!this.isFlatWorld) {
       for (let ty = 0; ty < CHUNK_SIZE; ty++) {
         for (let tx = 0; tx < CHUNK_SIZE; tx++) {
           const tile = chunk.tiles[ty][tx];
-          const worldX = chunkX * CHUNK_SIZE + tx;
-          const worldY = chunkY * CHUNK_SIZE + ty;
-          if (tile.elevation >= 2 && !tile.isWater && !tile.isRoad) {
-            chunk.blocks.push({
-              id: `terrain_${worldX}_${worldY}_0`,
-              material: "block_dirt",
-              x: worldX,
-              y: worldY,
-              z: 0,
-              health: 30,
-              maxHealth: 30,
-              isNatural: true,
+          const wx = chunkX * CHUNK_SIZE + tx;
+          const wy = chunkY * CHUNK_SIZE + ty;
+          const riverTile = this.riverGen.getWaterAt(wx, wy);
+
+          if (riverTile && !tile.isRoad && !tile.isBridge && !tile.inVillageId) {
+            tile.isWater = true;
+            tile.isBlocked = true;
+            tile.terrain = "water_tile_01";
+            tile.elevation = riverTile.surfaceZ;
+          } else if (tile.elevation >= 2 && !tile.isWater && !tile.isRoad && !tile.inVillageId) {
+            const sample = this.heightmapGen.sample(wx, wy);
+            const biome = this.biomeGen.getBiome(tile.elevation, sample.moisture);
+            const colBlocks = this.terrainGen.generateColumn({
+              x: wx,
+              y: wy,
+              elevation: tile.elevation,
+              biome,
+              isRoad: tile.isRoad,
+              isFarm: tile.isFarm,
             });
-          }
-          if (tile.elevation >= 3 && !tile.isWater && !tile.isRoad) {
-            chunk.blocks.push({
-              id: `terrain_${worldX}_${worldY}_1`,
-              material: "block_dirt",
-              x: worldX,
-              y: worldY,
-              z: 1,
-              health: 30,
-              maxHealth: 30,
-              isNatural: true,
-            });
+            for (const b of colBlocks) {
+              if (b.z >= 1) {
+                chunk.blocks.push(b);
+              }
+            }
           }
         }
       }
@@ -983,23 +1035,19 @@ export class WorldManager {
       ? `grass_textured_0${(grassIndex % 3) + 4}`
       : `grass_textured_0${grassIndex}`;
 
-    // Organic elevation generation: creates naturally shaped plateau chunks
-    // Lowland plains (elevation 1) cover the majority of space so players have ample flat building room
-    // Elevated plateaus (elevation 2) and scenic mountain ridges (elevation 3) form organic highlands
+    // Organic elevation & biome generation using HeightmapGenerator + BiomeGenerator
+    // Lowland plains (elevation 1) cover core village space so players have flat building room
+    const sample = this.heightmapGen.sample(x, y);
     let elevation = 1;
-    if (organicDist > 28) {
-      // Smoothly transition outward from the core village plains
-      const fade = Math.min(1.0, (organicDist - 28) / 24);
-      const eNoise = (this.noiseElevation(x * 0.035, y * 0.035) + 0.35 * this.noiseTerrain(x * 0.07, y * 0.07)) * fade;
-      if (eNoise > 0.42) {
-        elevation = 3; // Mountain peaks & high vantages
-      } else if (eNoise > 0.16) {
-        elevation = 2; // Elevated plateaus & hills
-      }
+    if (organicDist > 22) {
+      const fade = Math.min(1.0, (organicDist - 22) / 20);
+      elevation = Math.max(1, Math.round(1 + (sample.height - 1) * fade));
     }
+    const biome = this.biomeGen.getBiome(elevation, sample.moisture);
+    const finalTerrain = biome === "desert" || biome === "beach" ? "sand_tile_01" : terrain;
 
     return {
-      terrain,
+      terrain: finalTerrain,
       isWater: false,
       isRoad: false,
       isFarm: false,

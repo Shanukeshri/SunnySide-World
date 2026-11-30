@@ -1,0 +1,717 @@
+import { hash3D } from './rng';
+import {
+  BlockDef,
+  BlockRecord,
+  BlockSource,
+  BlockType,
+  SurfaceQueryResult,
+} from './types';
+
+export const CHUNK_SIZE = 16;
+
+export const BLOCK_DEFS: Record<BlockType, BlockDef> = {
+  grass: {
+    type: 'grass',
+    name: 'Grass',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'grass_textured_01',
+    sideSpriteId: 'cliff_face_center',
+    topColorFallback: '#5da64a',
+    sideColorFallback: '#6f4e37',
+    sideDarkColorFallback: '#543927',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  dirt: {
+    type: 'dirt',
+    name: 'Dirt',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'dirt_tile_01',
+    sideSpriteId: 'dirt_tile_01',
+    topColorFallback: '#7b583d',
+    sideColorFallback: '#6b4b33',
+    sideDarkColorFallback: '#513725',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  stone: {
+    type: 'stone',
+    name: 'Stone',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'stone_tile_01',
+    sideSpriteId: 'stone_tile_01',
+    topColorFallback: '#8d959d',
+    sideColorFallback: '#6c737b',
+    sideDarkColorFallback: '#4f555c',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+  sand: {
+    type: 'sand',
+    name: 'Sand',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'sand_tile_01',
+    sideSpriteId: 'sand_tile_01',
+    topColorFallback: '#dfca8a',
+    sideColorFallback: '#c7b06d',
+    sideDarkColorFallback: '#a89151',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+  snow: {
+    type: 'snow',
+    name: 'Snow',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'snow_grass',
+    sideSpriteId: 'snow_cliff',
+    topColorFallback: '#eef5fb',
+    sideColorFallback: '#c7d8e8',
+    sideDarkColorFallback: '#9fb6cc',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  mud: {
+    type: 'mud',
+    name: 'Mud',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'dirt_tile_01',
+    sideSpriteId: 'dirt_tile_01',
+    topColorFallback: '#584b3c',
+    sideColorFallback: '#463a2e',
+    sideDarkColorFallback: '#342b21',
+    placeableByPlayer: false,
+    canPlaceInWater: true,
+  },
+  water_bed: {
+    type: 'water_bed',
+    name: 'Riverbed',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'dirt_tile_01',
+    sideSpriteId: 'dirt_tile_01',
+    topColorFallback: '#6f6c5a',
+    sideColorFallback: '#575445',
+    sideDarkColorFallback: '#403e32',
+    placeableByPlayer: false,
+    canPlaceInWater: true,
+  },
+  cobble_road: {
+    type: 'cobble_road',
+    name: 'Cobble Road',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'cobble_c',
+    sideSpriteId: 'cobble_c',
+    topColorFallback: '#9aa0a6',
+    sideColorFallback: '#767c82',
+    sideDarkColorFallback: '#595e63',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  bridge: {
+    type: 'bridge',
+    name: 'Wood Bridge',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'bridge_wood_h',
+    sideSpriteId: 'bridge_wood_h',
+    topColorFallback: '#a67449',
+    sideColorFallback: '#7d5431',
+    sideDarkColorFallback: '#5c3c21',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+  wood_floor: {
+    type: 'wood_floor',
+    name: 'Wood Floor',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'wood_wall_texture',
+    sideSpriteId: 'wood_wall_texture',
+    topColorFallback: '#b58352',
+    sideColorFallback: '#8c6138',
+    sideDarkColorFallback: '#694626',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  stone_floor: {
+    type: 'stone_floor',
+    name: 'Stone Floor',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'stone_tile_01',
+    sideSpriteId: 'stone_tile_01',
+    topColorFallback: '#8d959d',
+    sideColorFallback: '#6c737b',
+    sideDarkColorFallback: '#4f555c',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  wood_wall: {
+    type: 'wood_wall',
+    name: 'Wood Wall',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'wood_wall_texture',
+    sideSpriteId: 'wood_wall_texture',
+    topColorFallback: '#9e6d40',
+    sideColorFallback: '#825731',
+    sideDarkColorFallback: '#613e20',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  stone_wall: {
+    type: 'stone_wall',
+    name: 'Stone Wall',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'stone_tile_01',
+    sideSpriteId: 'stone_tile_01',
+    topColorFallback: '#8d959d',
+    sideColorFallback: '#6c737b',
+    sideDarkColorFallback: '#4f555c',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  plaster_wall: {
+    type: 'plaster_wall',
+    name: 'Plaster Wall',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'wood_wall_texture',
+    sideSpriteId: 'wood_wall_texture',
+    topColorFallback: '#e8e0cf',
+    sideColorFallback: '#d9ceb8',
+    sideDarkColorFallback: '#b8ac95',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  brick_wall: {
+    type: 'brick_wall',
+    name: 'Brick Wall',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'stone_tile_01',
+    sideSpriteId: 'stone_tile_01',
+    topColorFallback: '#a85143',
+    sideColorFallback: '#8f4135',
+    sideDarkColorFallback: '#6b2e25',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  window_wall: {
+    type: 'window_wall',
+    name: 'Window',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'wood_wall_texture',
+    sideSpriteId: 'wood_wall_texture',
+    topColorFallback: '#d9ceb8',
+    sideColorFallback: '#72a8c9',
+    sideDarkColorFallback: '#52829e',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  door_closed: {
+    type: 'door_closed',
+    name: 'Door',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'wood_wall_texture',
+    sideSpriteId: 'wood_wall_texture',
+    topColorFallback: '#7a4d28',
+    sideColorFallback: '#693f1e',
+    sideDarkColorFallback: '#4a2b13',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  door_open: {
+    type: 'door_open',
+    name: 'Open Door',
+    solid: false,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: true,
+    topSpriteId: 'wood_wall_texture',
+    sideSpriteId: 'wood_wall_texture',
+    topColorFallback: '#7a4d28',
+    sideColorFallback: '#693f1e',
+    sideDarkColorFallback: '#4a2b13',
+    placeableByPlayer: false,
+    canPlaceInWater: false,
+  },
+  roof_tile: {
+    type: 'roof_tile',
+    name: 'Roof Tile',
+    solid: true,
+    supportsAbove: false,
+    walkableTop: false,
+    transparent: false,
+    topSpriteId: 'roof_terracotta',
+    sideSpriteId: 'roof_terracotta',
+    topColorFallback: '#b55442',
+    sideColorFallback: '#913e30',
+    sideDarkColorFallback: '#6e2c21',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  fence: {
+    type: 'fence',
+    name: 'Fence',
+    solid: true,
+    supportsAbove: false,
+    walkableTop: false,
+    transparent: true,
+    topSpriteId: 'fence_wood_h',
+    sideSpriteId: 'fence_wood_h',
+    topColorFallback: '#9c6e44',
+    sideColorFallback: '#7d5431',
+    sideDarkColorFallback: '#5c3c21',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  dirt_path: {
+    type: 'dirt_path',
+    name: 'Dirt Path',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'dirt_path_center',
+    sideSpriteId: 'dirt_tile_01',
+    topColorFallback: '#9e734a',
+    sideColorFallback: '#755132',
+    sideDarkColorFallback: '#593d25',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  pier: {
+    type: 'pier',
+    name: 'Wooden Pier',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'pier_wood',
+    sideSpriteId: 'pier_wood',
+    topColorFallback: '#854d0e',
+    sideColorFallback: '#633807',
+    sideDarkColorFallback: '#422403',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+  cliff_ladder: {
+    type: 'cliff_ladder',
+    name: 'Cliff Ladder',
+    solid: false,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: true,
+    topSpriteId: 'cliff_ladder',
+    sideSpriteId: 'cliff_ladder',
+    topColorFallback: '#a16207',
+    sideColorFallback: '#78350f',
+    sideDarkColorFallback: '#451a03',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  cave_entrance: {
+    type: 'cave_entrance',
+    name: 'Cave Entrance',
+    solid: false,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: true,
+    topSpriteId: 'cave_entrance_portal',
+    sideSpriteId: 'cave_entrance_portal',
+    topColorFallback: '#1c1917',
+    sideColorFallback: '#0c0a09',
+    sideDarkColorFallback: '#000000',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  tilled_soil: {
+    type: 'tilled_soil',
+    name: 'Tilled Soil',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'dirt_tile_01',
+    sideSpriteId: 'dirt_tile_01',
+    topColorFallback: '#5b3a1e',
+    sideColorFallback: '#442b16',
+    sideDarkColorFallback: '#2e1c0d',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  wheat_crop: {
+    type: 'wheat_crop',
+    name: 'Golden Wheat',
+    solid: false,
+    supportsAbove: false,
+    walkableTop: true,
+    transparent: true,
+    topSpriteId: 'wheat_crop_tile',
+    sideSpriteId: 'wheat_crop_tile',
+    topColorFallback: '#eab308',
+    sideColorFallback: '#ca8a04',
+    sideDarkColorFallback: '#a16207',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  magic_grass: {
+    type: 'magic_grass',
+    name: 'Crystal Grass',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'magic_grass',
+    sideSpriteId: 'cliff_face_center',
+    topColorFallback: '#7e22ce',
+    sideColorFallback: '#581c87',
+    sideDarkColorFallback: '#3b0764',
+    placeableByPlayer: true,
+    canPlaceInWater: false,
+  },
+  ore_coal: {
+    type: 'ore_coal',
+    name: 'Coal Ore',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'ore_coal',
+    sideSpriteId: 'ore_coal',
+    topColorFallback: '#33373b',
+    sideColorFallback: '#25292c',
+    sideDarkColorFallback: '#1c1e20',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+  ore_iron: {
+    type: 'ore_iron',
+    name: 'Iron Ore',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'ore_iron',
+    sideSpriteId: 'ore_iron',
+    topColorFallback: '#9e8979',
+    sideColorFallback: '#826f61',
+    sideDarkColorFallback: '#665549',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+  ore_gold: {
+    type: 'ore_gold',
+    name: 'Gold Ore',
+    solid: true,
+    supportsAbove: true,
+    walkableTop: true,
+    transparent: false,
+    topSpriteId: 'ore_gold',
+    sideSpriteId: 'ore_gold',
+    topColorFallback: '#b59e50',
+    sideColorFallback: '#96813d',
+    sideDarkColorFallback: '#7a682e',
+    placeableByPlayer: true,
+    canPlaceInWater: true,
+  },
+};
+
+export const PLAYER_HOTBAR_BLOCKS: BlockType[] = [
+  'grass',
+  'dirt',
+  'stone',
+  'sand',
+  'snow',
+  'cobble_road',
+  'bridge',
+  'wood_floor',
+  'wood_wall',
+  'stone_wall',
+  'roof_tile',
+  'fence',
+];
+
+export function blockKey(x: number, y: number, z: number): string {
+  return `${x},${y},${z}`;
+}
+
+export function colKey(x: number, y: number): string {
+  return `${x},${y}`;
+}
+
+export function chunkKey(cx: number, cy: number): string {
+  return `${cx},${cy}`;
+}
+
+export interface PlaceBlockOptions {
+  structureId?: string;
+  variantSeed?: number;
+  waterLevel?: number;
+  skipSupportCheck?: boolean;
+  recordPlayerEdit?: boolean;
+}
+
+export interface PlaceResult {
+  ok: boolean;
+  reason?: string;
+}
+
+export class BlockMap {
+  private blocks = new Map<string, BlockRecord>();
+  private columns = new Map<string, number[]>(); // sorted ascending Zs per (x,y)
+  private dirtyChunks = new Set<string>();
+  // Persistence for player edits: key -> BlockRecord | null (null = removed)
+  private playerEdits = new Map<string, BlockRecord | null>();
+
+  clear(): void {
+    this.blocks.clear();
+    this.columns.clear();
+    this.dirtyChunks.clear();
+    this.playerEdits.clear();
+  }
+
+  getBlock(x: number, y: number, z: number): BlockRecord | undefined {
+    return this.blocks.get(blockKey(x, y, z));
+  }
+
+  getColumnZs(x: number, y: number): number[] {
+    return this.columns.get(colKey(x, y)) ?? [];
+  }
+
+  getColumnTopZ(x: number, y: number): number {
+    const zs = this.columns.get(colKey(x, y));
+    if (!zs || zs.length === 0) return -1;
+    return zs[zs.length - 1];
+  }
+
+  getSurfaceAt(x: number, y: number, waterLevel = 0): SurfaceQueryResult {
+    const zs = this.getColumnZs(x, y);
+    let walkableZ = -1;
+    let surfaceType: BlockType | 'water' | 'void' = 'void';
+    let walkable = false;
+
+    for (let i = zs.length - 1; i >= 0; i--) {
+      const b = this.blocks.get(blockKey(x, y, zs[i]));
+      if (!b) continue;
+      const def = BLOCK_DEFS[b.type];
+      if (def.walkableTop) {
+        walkableZ = b.z + 1;
+        surfaceType = b.type;
+        walkable = true;
+        break;
+      }
+    }
+
+    const hasWater = waterLevel > 0 && waterLevel > walkableZ;
+    return {
+      surfaceZ: hasWater ? waterLevel : walkableZ,
+      surfaceType: hasWater ? 'water' : surfaceType,
+      walkable: walkable && !hasWater,
+      hasWater,
+      waterLevel,
+    };
+  }
+
+  canPlaceBlock(
+    type: BlockType,
+    x: number,
+    y: number,
+    z: number,
+    options: PlaceBlockOptions = {}
+  ): PlaceResult {
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) {
+      return { ok: false, reason: 'Coordinates must be integers' };
+    }
+    if (z < 0 || z > 36) {
+      return { ok: false, reason: 'Z out of bounds (0..36)' };
+    }
+    const def = BLOCK_DEFS[type];
+    if (!def) {
+      return { ok: false, reason: 'Unknown block type' };
+    }
+    if (this.blocks.has(blockKey(x, y, z))) {
+      return { ok: false, reason: 'Cell already occupied' };
+    }
+    if (options.waterLevel && options.waterLevel > z && !def.canPlaceInWater) {
+      return { ok: false, reason: 'Cannot place this block underwater' };
+    }
+    if (!options.skipSupportCheck && z > 0) {
+      const below = this.blocks.get(blockKey(x, y, z - 1));
+      if (!below || !BLOCK_DEFS[below.type].supportsAbove) {
+        return { ok: false, reason: 'Requires supporting block below' };
+      }
+    }
+    return { ok: true };
+  }
+
+  placeBlock(
+    type: BlockType,
+    x: number,
+    y: number,
+    z: number,
+    source: BlockSource,
+    options: PlaceBlockOptions = {}
+  ): PlaceResult {
+    const check = this.canPlaceBlock(type, x, y, z, options);
+    if (!check.ok) return check;
+
+    const record: BlockRecord = {
+      type,
+      x,
+      y,
+      z,
+      source,
+      structureId: options.structureId,
+      variantSeed: options.variantSeed ?? hash3D(x, y, z, 1337),
+    };
+
+    this.insertRecord(record);
+
+    if (source === 'player' && options.recordPlayerEdit !== false) {
+      this.playerEdits.set(blockKey(x, y, z), record);
+    }
+
+    this.markChunkDirty(Math.floor(x / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE));
+    return { ok: true };
+  }
+
+  batchPlaceBlock(
+    type: BlockType,
+    x: number,
+    y: number,
+    z: number,
+    source: BlockSource,
+    options: PlaceBlockOptions = {}
+  ): void {
+    const k = blockKey(x, y, z);
+    if (this.blocks.has(k)) return;
+    const record: BlockRecord = {
+      type,
+      x,
+      y,
+      z,
+      source,
+      structureId: options.structureId,
+      variantSeed: options.variantSeed ?? hash3D(x, y, z, 1337),
+    };
+    this.insertRecord(record);
+  }
+
+  removeBlock(x: number, y: number, z: number, source: BlockSource): boolean {
+    const k = blockKey(x, y, z);
+    const existing = this.blocks.get(k);
+    if (!existing) return false;
+
+    this.blocks.delete(k);
+    const ck = colKey(x, y);
+    const zs = this.columns.get(ck);
+    if (zs) {
+      const idx = zs.indexOf(z);
+      if (idx !== -1) zs.splice(idx, 1);
+      if (zs.length === 0) this.columns.delete(ck);
+    }
+
+    if (source === 'player') {
+      this.playerEdits.set(k, null);
+    }
+
+    this.markChunkDirty(Math.floor(x / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE));
+    return true;
+  }
+
+  applyPlayerEditsForChunk(cx: number, cy: number): void {
+    const x0 = cx * CHUNK_SIZE;
+    const y0 = cy * CHUNK_SIZE;
+    const x1 = x0 + CHUNK_SIZE;
+    const y1 = y0 + CHUNK_SIZE;
+
+    for (const [k, edit] of this.playerEdits.entries()) {
+      const [xs, ys, zs] = k.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      const z = Number(zs);
+      if (x >= x0 && x < x1 && y >= y0 && y < y1) {
+        if (edit === null) {
+          this.removeBlock(x, y, z, 'system');
+        } else {
+          this.insertRecord(edit);
+        }
+      }
+    }
+  }
+
+  private insertRecord(record: BlockRecord): void {
+    const k = blockKey(record.x, record.y, record.z);
+    this.blocks.set(k, record);
+
+    const ck = colKey(record.x, record.y);
+    let zs = this.columns.get(ck);
+    if (!zs) {
+      zs = [record.z];
+      this.columns.set(ck, zs);
+    } else if (!zs.includes(record.z)) {
+      zs.push(record.z);
+      zs.sort((a, b) => a - b);
+    }
+  }
+
+  markChunkDirty(cx: number, cy: number): void {
+    this.dirtyChunks.add(chunkKey(cx, cy));
+  }
+
+  consumeDirtyChunks(): string[] {
+    const out = Array.from(this.dirtyChunks);
+    this.dirtyChunks.clear();
+    return out;
+  }
+
+  getBlockCount(): number {
+    return this.blocks.size;
+  }
+}

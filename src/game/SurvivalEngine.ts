@@ -17,6 +17,7 @@ import { Player } from "../lifeforms/Player";
 import { SPECIES_CONFIGS } from "../lifeforms/speciesConfig";
 import { EnvironmentDetector } from "../lifeforms/EnvironmentDetector";
 import { WorldManager, CHUNK_SIZE } from "./WorldManager";
+import { WaterFlow } from "../generation/hydrology/WaterFlow";
 import {
   ItemId,
   ItemDef,
@@ -4791,6 +4792,23 @@ export class SurvivalEngine {
 
     this.placedBlocks.push(block);
     this.blockMap.set(`${rx},${ry},${z}`, block);
+
+    // Dynamic water redirection when placing a block in a river channel
+    const redirectedWater = WaterFlow.handleBlockPlaced(
+      rx,
+      ry,
+      z,
+      this.worldManager.riverGen.waterMap,
+      (wx, wy, wz) => this.blockMap.has(`${wx},${wy},${wz}`),
+      (wx, wy) => this.worldManager.getTile(wx, wy).elevation ?? 1
+    );
+    for (const wt of redirectedWater) {
+      const nTile = this.worldManager.getTile(wt.x, wt.y);
+      nTile.isWater = true;
+      nTile.isBlocked = true;
+      nTile.terrain = "water_tile_01";
+      this.onTileModified?.(wt.x, wt.y);
+    }
 
     this.onTileModified?.(rx, ry);
 
