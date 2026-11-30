@@ -36,7 +36,16 @@ export type BlockType =
   | 'magic_grass'
   | 'ore_coal'
   | 'ore_iron'
-  | 'ore_gold';
+  | 'ore_gold'
+  | 'bed'
+  | 'carpet'
+  | 'table'
+  | 'chair'
+  | 'bookshelf'
+  | 'chest'
+  | 'workbench'
+  | 'potted_plant'
+  | 'lantern';
 
 export type BlockSource = 'terrain' | 'settlement' | 'player' | 'system';
 

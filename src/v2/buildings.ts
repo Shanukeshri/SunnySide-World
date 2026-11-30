@@ -1,4 +1,5 @@
 import { BlockMap, CHUNK_SIZE } from './blocks';
+import { generateProceduralHouse } from './houses';
 import { fbm2D, hash2D, SeedStreams } from './rng';
 import { SEA_LEVEL } from './terrain';
 import { BlockType, PropRecord, StructureRecord, TerrainCell } from './types';
@@ -204,478 +205,42 @@ export function populateChunkFeatures(
     }
   }
 
-  // Explicit Showcase Landmarks in central chunks matching Reference Image 1:
-  if (cx === 0 && cy === 0) {
-    // 1. Cave mouth on north cliff face (x=8, y=2)
-    props.push({
-      id: 'showcase_cave_mouth',
-      type: 'cave',
-      x: 8,
-      y: 2,
-      z: 3,
-      spriteId: 'cave_entrance_portal',
-      w: 36,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-
-    // 2. Wooden stairs cut into cliff next to cave (x=13, y=1..2)
-    blockMap.batchPlaceBlock('cliff_ladder', 13, 2, 3, 'settlement');
-    blockMap.batchPlaceBlock('cliff_ladder', 13, 1, 3, 'settlement');
-
-    // 3. Bridges across central river at y=6 (spanning full channel x=18..23)
-    for (let bx = 18; bx <= 23; bx++) {
-      blockMap.removeBlock(bx, 6, 2, 'system');
-      blockMap.batchPlaceBlock('bridge', bx, 6, 2, 'settlement');
-    }
-
-    // 4. Fishing Pier extending into pond from east bank
-    props.push({
-      id: 'showcase_pond_pier',
-      type: 'pier',
-      x: 8.5,
-      y: 11,
-      z: 3,
-      spriteId: 'prop_fishing_pier',
-      w: 36,
-      h: 24,
-      anchorX: 0.85,
-      anchorY: 0.5,
-      solid: true,
-    });
-
-    // 5. Wooden fence yard in meadow enclosing conifer tree
-    for (let fdx = 0; fdx < 4; fdx++) {
-      for (let fdy = 0; fdy < 4; fdy++) {
-        const isBorder = fdx === 0 || fdy === 0 || fdx === 3 || fdy === 3;
-        const isGate = fdx === 2 && fdy === 3;
-        if (isBorder && !isGate) {
-          props.push({
-            id: `showcase_fence_${11 + fdx}_${10 + fdy}`,
-            type: 'fence',
-            x: 11 + fdx,
-            y: 10 + fdy,
-            z: 3,
-            spriteId: fdy === 0 || fdy === 3 ? 'fence_wood_h' : 'fence_wood_v',
-            w: 16,
-            h: 16,
-            anchorX: 0.5,
-            anchorY: 0.5,
-            solid: true,
-          });
+  // 7. Cozy Procedural Village Houses on flat meadow/forest clearings
+  const houseChance = hash2D(cx, cy, streams.settlement + 888);
+  if (houseChance > 0.72) {
+    const anchor = getCell(2, 2);
+    if (
+      anchor &&
+      (anchor.biome === 'lush_meadow' || anchor.biome === 'autumn_forest') &&
+      anchor.waterType === 'none' &&
+      anchor.height > SEA_LEVEL
+    ) {
+      const h = anchor.height;
+      let isFlatClearing = true;
+      for (let dy = 1; dy <= 12 && isFlatClearing; dy++) {
+        for (let dx = 1; dx <= 13; dx++) {
+          const c = getCell(dx, dy);
+          if (!c || c.waterType !== 'none' || c.height !== h) {
+            isFlatClearing = false;
+            break;
+          }
         }
       }
-    }
-    props.push({
-      id: 'showcase_fence_tree',
-      type: 'conifer',
-      x: 12.5,
-      y: 11.5,
-      z: 3,
-      spriteId: 'conifer_01',
-      w: 32,
-      h: 38,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-
-    // 6. Stepping stones in river with circular wake ripples
-    const stones = [
-      [19.5, 3.5],
-      [21, 4.5],
-      [19, 8],
-      [20, 11],
-      [21, 13],
-      [19, 15],
-    ];
-    for (const [sx, sy] of stones) {
-      props.push({
-        id: `stone_${sx}_${sy}`,
-        type: 'river_stone',
-        x: sx,
-        y: sy,
-        z: 2,
-        spriteId: 'prop_river_stone',
-        w: 22,
-        h: 16,
-        anchorX: 0.5,
-        anchorY: 0.6,
-        solid: false,
-      });
-    }
-
-    // 7. Lily pads in pond and river
-    const lilies = [
-      [5, 10],
-      [6, 12],
-      [7, 9],
-      [19, 10],
-      [20, 14],
-    ];
-    for (const [lx, ly] of lilies) {
-      props.push({
-        id: `lily_${lx}_${ly}`,
-        type: 'lily_pad',
-        x: lx,
-        y: ly,
-        z: 2,
-        spriteId: 'prop_lily_pad',
-        w: 18,
-        h: 16,
-        anchorX: 0.5,
-        anchorY: 0.5,
-        solid: false,
-      });
-    }
-
-    // 8. Autumn forest props near cave
-    props.push({
-      id: 'autumn_log_1',
-      type: 'log',
-      x: 10,
-      y: 1,
-      z: 4,
-      spriteId: 'prop_log',
-      w: 36,
-      h: 18,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: true,
-    });
-    props.push({
-      id: 'autumn_mushrooms_1',
-      type: 'mushroom',
-      x: 11.5,
-      y: 2,
-      z: 3,
-      spriteId: 'prop_mushrooms',
-      w: 16,
-      h: 16,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: false,
-    });
-    props.push({
-      id: 'autumn_stump_1',
-      type: 'stump',
-      x: 15,
-      y: 1,
-      z: 4,
-      spriteId: 'prop_stump',
-      w: 24,
-      h: 20,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: true,
-    });
-
-    // 9. Showcase smooth dirt trails connecting features
-    const pathPts: Array<[number, number]> = [
-      // Cave mouth apron & threshold
-      [7, 2], [8, 2],
-      [7, 3], [8, 3],
-      [7, 4], [8, 4],
-      [8, 5], [9, 5],
-      // Stairs connection
-      [13, 2], [12, 2],
-      [12, 3], [11, 3],
-      [11, 4], [10, 4],
-      [10, 5], [9, 5],
-      // Main cross-road to upper river bridge (y=5 and y=6)
-      [10, 5], [10, 6],
-      [11, 5], [11, 6],
-      [12, 5], [12, 6],
-      [13, 5], [13, 6],
-      [14, 5], [14, 6],
-      [15, 5], [15, 6],
-      [16, 5], [16, 6],
-      [17, 5], [17, 6],
-      // Branch down to pond (west bank of yard)
-      [8, 6], [9, 6],
-      [7, 7], [8, 7],
-      [7, 8], [8, 8],
-      // Path winding around south of meadow
-      [8, 9], [9, 9],
-      [9, 10], [10, 10],
-      [9, 11], [10, 11],
-      [9, 12], [10, 12],
-      [9, 13], [10, 13],
-      [9, 14], [10, 14],
-      [10, 15], [11, 15],
-      [12, 15], [13, 15],
-      [14, 15], [15, 15],
-      [16, 16], [17, 16],
-      [18, 17], [18, 18],
-      [18, 19], [18, 20],
-      // Lead right into the lower bridge at (19, 21)
-      [18, 21],
-    ];
-    for (const [px, py] of pathPts) {
-      blockMap.removeBlock(px, py, 2, 'system');
-      blockMap.batchPlaceBlock('dirt_path', px, py, 2, 'settlement');
-    }
-  }
-
-  if (cx === 0 && cy === -1) {
-    // Autumn forest trees on high plateau
-    props.push({
-      id: 'autumn_tree_1',
-      type: 'autumn_tree',
-      x: 5,
-      y: -1,
-      z: 5,
-      spriteId: 'tree_autumn_orange',
-      w: 50,
-      h: 57,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      solid: true,
-    });
-    props.push({
-      id: 'autumn_tree_2',
-      type: 'autumn_tree',
-      x: 9,
-      y: -2,
-      z: 5,
-      spriteId: 'tree_autumn_red',
-      w: 50,
-      h: 57,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      solid: true,
-    });
-    props.push({
-      id: 'autumn_tree_3',
-      type: 'autumn_tree',
-      x: 16,
-      y: -1,
-      z: 5,
-      spriteId: 'tree_autumn_yellow',
-      w: 50,
-      h: 57,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      solid: true,
-    });
-  }
-
-  if (cx === 0 && cy === 1) {
-    // Swamp ruins: ancient stone pillars and stone steps
-    props.push({
-      id: 'swamp_tree_1',
-      type: 'swamp_tree',
-      x: 3,
-      y: 23,
-      z: 3,
-      spriteId: 'tree_swamp',
-      w: 50,
-      h: 57,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      solid: true,
-    });
-    props.push({
-      id: 'swamp_pillar_1',
-      type: 'ruin_pillar',
-      x: 5,
-      y: 24,
-      z: 3,
-      spriteId: 'prop_ruin_pillar',
-      w: 18,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-    props.push({
-      id: 'swamp_pillar_2',
-      type: 'ruin_pillar',
-      x: 8,
-      y: 24,
-      z: 3,
-      spriteId: 'prop_ruin_pillar',
-      w: 18,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-    props.push({
-      id: 'swamp_steps_1',
-      type: 'ruin_steps',
-      x: 6.5,
-      y: 25,
-      z: 3,
-      spriteId: 'prop_ruin_steps',
-      w: 24,
-      h: 24,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: false,
-    });
-  }
-
-  if (cx === 1 && cy === 0) {
-    // Upper wooden footbridge across river gorge at y=6 (x=18..23)
-    for (let bx = 18; bx <= 23; bx++) {
-      blockMap.removeBlock(bx, 6, 2, 'system');
-      blockMap.batchPlaceBlock('bridge', bx, 6, 2, 'settlement');
-    }
-
-    // Dense golden wheat field across farmland plateau
-    for (let wx = 25; wx <= 31; wx++) {
-      for (let wy = 1; wy <= 10; wy++) {
-        blockMap.batchPlaceBlock('tilled_soil', wx, wy, 5, 'settlement');
+      if (isFlatClearing) {
+        const houseSeed = Math.floor(houseChance * 1000000) + cx * 73856093 + cy * 19349663;
+        generateProceduralHouse(blockMap, anchor.x, anchor.y, h - 1, houseSeed, {
+          setHeight: (wx, wy, newH) => {
+            const lx = wx - cx * CHUNK_SIZE;
+            const ly = wy - cy * CHUNK_SIZE;
+            const c = getCell(lx, ly);
+            if (c) c.height = newH;
+          },
+        });
       }
     }
-
-    // Carved totem pole on edge of farmland plateau
-    props.push({
-      id: 'showcase_totem',
-      type: 'totem',
-      x: 25.5,
-      y: 4,
-      z: 6,
-      spriteId: 'prop_totem',
-      w: 16,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-
-    // Wooden stairs connecting farmland plateau to river bridge
-    blockMap.batchPlaceBlock('cliff_ladder', 24, 6, 4, 'settlement');
-    blockMap.batchPlaceBlock('cliff_ladder', 24, 5, 5, 'settlement');
-
-    // Path connecting bridge to farmland stairs
-    for (let px = 21; px <= 24; px++) {
-      blockMap.batchPlaceBlock('dirt_path', px, 6, 2, 'settlement');
-    }
   }
 
-  if (cx === 1 && cy === 1) {
-    // South river bridge spanning gorge at y=21
-    for (let bx = 19; bx <= 24; bx++) {
-      blockMap.removeBlock(bx, 21, 2, 'system');
-      blockMap.batchPlaceBlock('bridge', bx, 21, 2, 'settlement');
-    }
-
-    // Wooden stairs connecting desert terrace to crystal grove
-    blockMap.batchPlaceBlock('cliff_ladder', 28, 20, 3, 'settlement');
-
-    // Desert Badlands props: Saguaro Cacti, Skulls, Stumps
-    props.push({
-      id: 'desert_cactus_1',
-      type: 'cactus',
-      x: 23,
-      y: 16,
-      z: 3,
-      spriteId: 'prop_cactus',
-      w: 24,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-    props.push({
-      id: 'desert_cactus_2',
-      type: 'cactus',
-      x: 26,
-      y: 15,
-      z: 3,
-      spriteId: 'prop_cactus',
-      w: 24,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-    props.push({
-      id: 'desert_cactus_3',
-      type: 'cactus',
-      x: 25,
-      y: 19,
-      z: 3,
-      spriteId: 'prop_cactus',
-      w: 24,
-      h: 36,
-      anchorX: 0.5,
-      anchorY: 0.9,
-      solid: true,
-    });
-    props.push({
-      id: 'desert_skull_1',
-      type: 'skull',
-      x: 24,
-      y: 17.5,
-      z: 3,
-      spriteId: 'prop_skull',
-      w: 20,
-      h: 16,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: false,
-    });
-    props.push({
-      id: 'desert_stump_1',
-      type: 'stump',
-      x: 27,
-      y: 18,
-      z: 3,
-      spriteId: 'prop_stump',
-      w: 24,
-      h: 20,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: true,
-    });
-
-    // Crystal Grove Amethyst Clusters & Purple Crystal Trees
-    props.push({
-      id: 'crystal_spires_1',
-      type: 'amethyst_crystal',
-      x: 29.5,
-      y: 22,
-      z: 4,
-      spriteId: 'prop_amethyst_cluster',
-      w: 22,
-      h: 26,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: false,
-    });
-    props.push({
-      id: 'crystal_spires_2',
-      type: 'amethyst_crystal',
-      x: 31,
-      y: 25,
-      z: 4,
-      spriteId: 'prop_amethyst_cluster',
-      w: 22,
-      h: 26,
-      anchorX: 0.5,
-      anchorY: 0.85,
-      solid: false,
-    });
-    props.push({
-      id: 'crystal_tree_1',
-      type: 'crystal_tree',
-      x: 30,
-      y: 19,
-      z: 4,
-      spriteId: 'tree_purple',
-      w: 50,
-      h: 57,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      solid: true,
-    });
-  }
-
+  // Procedural landmarks only (no hardcoded showcase coordinates)
   return { structures, props };
 }
 
@@ -710,12 +275,6 @@ export function populateChunkFlora(
       const topBlock = blockMap.getBlock(wx, wy, cell.height - 1);
       if (!topBlock || (topBlock.type !== 'grass' && topBlock.type !== 'magic_grass' && topBlock.type !== 'sand' && topBlock.type !== 'mud')) continue;
       if (blockMap.getBlock(wx, wy, cell.height)) continue;
-
-      // Keep river gorge channel, waterfall, bridges, cave mouth, and fenced yard clear of random blocking trees
-      if (Math.abs(wx - 20) <= 2.5) continue;
-      if (wx >= 16 && wx <= 23 && wy <= 3) continue; // Waterfall gorge
-      if (wx >= 6 && wx <= 10 && wy <= 3) continue; // Cave mouth threshold
-      if (wx >= 11 && wx <= 15 && wy >= 9 && wy <= 14) continue; // Fenced yard
 
       const patchNoise = fbm2D(wx * 0.04, wy * 0.04, streams.forest, 3);
       const clearingNoise = fbm2D(wx * 0.08, wy * 0.08, streams.forest + 777, 2);

@@ -16,54 +16,7 @@ export function sampleElevation(
 ): { height: number; isRavine: boolean } {
   if (flatMode) return { height: 3, isRavine: false };
 
-  // Showcase Center Landscape (x: -30..60, y: -30..50)
-  // Forms the structured landscape matching Reference Image 1 & 2
-  if (x >= -30 && x <= 60 && y >= -30 && y <= 50) {
-    const riverCenter = 20 + Math.sin(y * 0.12) * 2.5;
-    const distToRiver = Math.abs(x - riverCenter);
-
-    // 1. Central River Gorge Channel
-    if (distToRiver <= 1.8) {
-      // Upper stream above waterfall (y <= 0) drops down into lower river gorge
-      const isUpperStream = y <= 0;
-      return { height: isUpperStream ? 4 : 2, isRavine: false };
-    }
-
-    // 2. North High Mountain Plateau (Autumn Forest & Cave Mouth)
-    if (y <= 1) {
-      return { height: 5, isRavine: false };
-    }
-
-    // 3. Farmland Highland Plateau in North-East (High tiered cliff)
-    if (x >= 24 && y <= 11) {
-      return { height: 6, isRavine: false };
-    }
-
-    // 4. East River Gorge Cliff Terraces
-    if (x >= 21 && x < 24 && y > 1 && y <= 11) {
-      return { height: 4, isRavine: false };
-    }
-
-    // 5. Crystal Grove Plateau & Basin in South-East
-    if (x >= 28 && y >= 17) {
-      // Enchanted pool depression
-      const distToPool = Math.hypot(x - 36, y - 23);
-      if (distToPool <= 3.2) {
-        return { height: 2, isRavine: false };
-      }
-      return { height: 4, isRavine: false };
-    }
-
-    // 6. Desert Badlands Terrace in South-Center
-    if (x >= 18 && y >= 13 && y < 32) {
-      return { height: 3, isRavine: false };
-    }
-
-    // 7. Base plains / Lush Meadow / Swamp Basin
-    return { height: 3, isRavine: false };
-  }
-
-  // Infinite Procedural Terrain beyond showcase region
+  // Infinite Procedural Terrain everywhere (100% seed-driven)
   const [wx, wy] = domainWarp2D(x, y, streams.warp, 16);
 
   const continent = fbm2D(wx * 0.007, wy * 0.007, streams.continent, 3);
@@ -95,11 +48,21 @@ export function sampleElevation(
   }
 
   const clamped = Math.max(1, Math.min(16, totalElevation));
-  const band = Math.floor(clamped);
-  const frac = clamped - band;
-  const terraced = band + (frac < 0.65 ? 0 : (frac - 0.65) / 0.35);
-
-  const finalHeight = Math.max(1, Math.min(16, Math.round(terraced)));
+  // Dramatic macro-terracing: wide flat plateaus separated by 2-3 level (56px-84px) 3D cliffs
+  let finalHeight = 3;
+  if (clamped <= SEA_LEVEL + 0.35) {
+    finalHeight = SEA_LEVEL;
+  } else if (clamped < 4.6) {
+    finalHeight = 3;
+  } else if (clamped < 6.8) {
+    finalHeight = 5;
+  } else if (clamped < 9.4) {
+    finalHeight = 8;
+  } else if (clamped < 12.2) {
+    finalHeight = 11;
+  } else {
+    finalHeight = 14;
+  }
   return { height: finalHeight, isRavine };
 }
 
@@ -135,21 +98,7 @@ export function classifyBiome(
     return 'mountain_ridge';
   }
 
-  // Showcase arrangement around center region (x: -30..60, y: -30..50)
-  if (x >= -30 && x <= 60 && y >= -30 && y <= 50) {
-    if (y <= 2) return 'autumn_forest';
-
-    if (x < 18) {
-      if (y <= 20) return 'lush_meadow';
-      return 'swamp_ruins';
-    } else {
-      if (y <= 11) return x >= 24 ? 'farmland_plateau' : 'lush_meadow';
-      if (y <= 19) return 'desert_badlands';
-      return 'crystal_grove';
-    }
-  }
-
-  // Infinite world generation via continuous climate fields beyond the center
+  // Infinite world generation via continuous climate fields everywhere
   if (temperature > 0.68 && moisture < 0.35) return 'desert_badlands';
   if (moisture > 0.65 && temperature > 0.58) return 'swamp_ruins';
   if (moisture > 0.55 && temperature < 0.40) return 'crystal_grove';

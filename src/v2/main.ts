@@ -3,6 +3,7 @@ import { BLOCK_DEFS, PLAYER_HOTBAR_BLOCKS } from './blocks';
 import { CameraState, HoverState, RendererV2, TILE_SIZE } from './renderer';
 import { BlockType, DebugViewOptions } from './types';
 import { WorldV2 } from './world';
+import { generateProceduralHouse } from './houses';
 
 async function bootstrapV2(): Promise<void> {
   // Replace document body with clean fullscreen canvas
@@ -39,6 +40,7 @@ async function bootstrapV2(): Promise<void> {
     y: 12 * TILE_SIZE,
     zoom: 0.88,
   };
+  (window as any).__v2 = { world, renderer, cam, generateProceduralHouse };
 
   let selectedBlock: BlockType = 'grass';
   let hover: HoverState | null = null;
@@ -378,7 +380,7 @@ async function bootstrapV2(): Promise<void> {
       ${testBanner}
       <div>Chunks: <b>${world.chunks.size}</b> &nbsp;|&nbsp; Blocks: <b>${world.blockMap.getBlockCount()}</b> &nbsp;|&nbsp; Props: <b>${world.props.size}</b></div>
       <div>Cursor: (${tileX}, ${tileY}) &nbsp; Surface Z: <b>${curZ}</b> &nbsp;|&nbsp; Slope: <b>${cell?.slopeClass ?? '-'}</b></div>
-      <div>Neighbors: <b>[N:${nZ}, S:${sZ}, E:${eZ}, W:${wZ}]</b> &nbsp; South Exposed: <b>${diffS > 0 ? `${diffS} levels (${diffS * 20}px)` : 'None'}</b></div>
+      <div>Neighbors: <b>[N:${nZ}, S:${sZ}, E:${eZ}, W:${wZ}]</b> &nbsp; South Exposed: <b>${diffS > 0 ? `${diffS} levels (${diffS * 24}px)` : 'None'}</b></div>
       <div>South Traversal: ${traverseHtml}</div>
       <div>Biome: <b style="color:#58a6ff">${cell?.biome ?? '-'}</b> &nbsp;|&nbsp; Water: <b>${cell?.waterType ?? 'none'}</b></div>
       <div style="opacity:0.65; margin-top:4px; font-size:11px;">

@@ -22,8 +22,8 @@ async function run() {
     const page = (await browser.pages())[0];
     await page.setViewport({ width: 1440, height: 900 });
 
-    await page.goto('http://localhost:3000/', { waitUntil: 'networkidle0' });
-    await wait(1500);
+    await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+    await wait(2500);
 
     // 1. Default view at spawn
     await page.screenshot({ path: `${OUTPUT_DIR}/01_spawn_default.png` });

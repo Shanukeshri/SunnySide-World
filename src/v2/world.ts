@@ -121,21 +121,8 @@ export class WorldV2 {
       return this.generateHeightsTestChunk(cx, cy);
     }
 
-    // 1. Terrain + Water hydrology with halo
+    // 1. Terrain + Water hydrology + beaches + seamless slopes with halo
     const cells = generateChunkTerrainWithWater(cx, cy, this.streams, this.flatMode);
-
-    // 2. Compute slopes and cliff transitions
-    const getLocalHeight = (wx: number, wy: number): number => {
-      const lx = wx - cx * CHUNK_SIZE;
-      const ly = wy - cy * CHUNK_SIZE;
-      if (lx >= 0 && ly >= 0 && lx < CHUNK_SIZE && ly < CHUNK_SIZE) {
-        return cells[ly * CHUNK_SIZE + lx].height;
-      }
-      return cells[0].height;
-    };
-    for (const cell of cells) {
-      computeSlopeForCell(cell, getLocalHeight);
-    }
 
     // 3. Volumetric block construction with 3D caves and ore veins
     for (const cell of cells) {

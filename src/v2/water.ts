@@ -1,6 +1,6 @@
 import { CHUNK_SIZE } from './blocks';
 import { hash2D, SeedStreams } from './rng';
-import { createBaseTerrainCell, SEA_LEVEL } from './terrain';
+import { computeSlopeForCell, createBaseTerrainCell, SEA_LEVEL } from './terrain';
 import { TerrainCell } from './types';
 
 const HALO = 10;
@@ -35,7 +35,24 @@ export function generateChunkTerrainWithWater(
   }
 
   if (!flatMode) {
+    smoothTerrainGrid(grid);
     applyHydrology(grid, streams);
+    applyCoastalBeaches(grid);
+  }
+
+  // Compute accurate slopes using the haloed grid (seamless across chunk borders)
+  const getGridHeight = (wx: number, wy: number): number => {
+    const lx = wx - x0;
+    const ly = wy - y0;
+    if (lx >= 0 && ly >= 0 && lx < GRID_W && ly < GRID_W) {
+      return grid[ly * GRID_W + lx].height;
+    }
+    return SEA_LEVEL;
+  };
+  for (let ly = 1; ly < GRID_W - 1; ly++) {
+    for (let lx = 1; lx < GRID_W - 1; lx++) {
+      computeSlopeForCell(grid[ly * GRID_W + lx], getGridHeight);
+    }
   }
 
   // Extract the inner 16x16 chunk
@@ -54,59 +71,7 @@ function applyHydrology(grid: TerrainCell[], streams: SeedStreams): void {
     return grid[ly * GRID_W + lx];
   };
 
-  // 1. Showcase Central Hydrology (River Gorge, Waterfall, Pond, Crystal Pool)
-  for (let ly = 0; ly < GRID_W; ly++) {
-    for (let lx = 0; lx < GRID_W; lx++) {
-      const cell = grid[ly * GRID_W + lx];
-      const x = cell.x;
-      const y = cell.y;
-
-      // A. Central River Gorge
-      if (x >= -20 && x <= 50 && y >= -25 && y <= 45) {
-        const riverCenter = 20 + Math.sin(y * 0.12) * 2.5;
-        const distToRiver = Math.abs(x - riverCenter);
-
-        if (distToRiver <= 1.8) {
-          const isWaterfall = y >= 0 && y <= 1;
-          cell.waterType = isWaterfall ? 'waterfall' : 'river';
-          cell.waterLevel = y < 0 ? 5 : 3;
-          cell.height = y < 0 ? 4 : 2;
-          cell.surfaceMaterial = 'water_bed';
-          cell.flowAccumulation = 100;
-          cell.flowDir = [0, 1];
-          continue;
-        }
-
-        // B. Meadow Pond with Fishing Pier
-        const pondDx = x - 6;
-        const pondDy = y - 11;
-        const pondDist = Math.sqrt(pondDx * pondDx + pondDy * pondDy);
-        if (pondDist <= 3.2) {
-          cell.waterType = 'pond';
-          cell.waterLevel = 3;
-          cell.height = 2;
-          cell.surfaceMaterial = 'water_bed';
-          cell.hasPond = true;
-          if (pondDx >= 1 && pondDx <= 2 && Math.abs(pondDy) <= 0.6) {
-            cell.hasPier = true;
-          }
-          continue;
-        }
-
-        // C. Crystal Grove Enchanted Pool
-        const crystalDx = x - 36;
-        const crystalDy = y - 23;
-        const crystalDist = Math.sqrt(crystalDx * crystalDx + crystalDy * crystalDy);
-        if (crystalDist <= 3.2) {
-          cell.waterType = 'magic_pool';
-          cell.waterLevel = 3;
-          cell.height = 2;
-          cell.surfaceMaterial = 'water_bed';
-          continue;
-        }
-      }
-    }
-  }
+  // Procedural drainage & hydrology (100% seed-driven, no hardcoded center overrides)
 
   // 2. Procedural Hydrology for surrounding world
   for (let ly = 0; ly < GRID_W; ly++) {
@@ -177,6 +142,64 @@ function applyHydrology(grid: TerrainCell[], streams: SeedStreams): void {
         cell.waterLevel = cell.baseHeight;
         cell.height = Math.max(1, cell.baseHeight - 1);
         cell.surfaceMaterial = 'water_bed';
+      }
+    }
+  }
+}
+
+/**
+ * Removes isolated 1-tile height spikes and pits so plateaus and cliffs
+ * form clean, continuous, readable 2.5D terraces across chunk borders.
+ */
+function smoothTerrainGrid(grid: TerrainCell[]): void {
+  const heights = grid.map((c) => c.height);
+  for (let ly = 1; ly < GRID_W - 1; ly++) {
+    for (let lx = 1; lx < GRID_W - 1; lx++) {
+      const idx = ly * GRID_W + lx;
+      const h = heights[idx];
+      const nbs = [
+        heights[(ly - 1) * GRID_W + lx],
+        heights[(ly + 1) * GRID_W + lx],
+        heights[ly * GRID_W + (lx - 1)],
+        heights[ly * GRID_W + (lx + 1)],
+      ];
+      const sameCount = nbs.filter((nh) => nh === h).length;
+      if (sameCount <= 1) {
+        nbs.sort((a, b) => a - b);
+        const median = nbs[1];
+        grid[idx].height = median;
+        grid[idx].baseHeight = median;
+      }
+    }
+  }
+}
+
+/**
+ * Adds organic sandy beaches along ocean/lake shorelines for smooth
+ * land-to-water transitions matching Stardew Valley & Necesse.
+ */
+function applyCoastalBeaches(grid: TerrainCell[]): void {
+  for (let ly = 2; ly < GRID_W - 2; ly++) {
+    for (let lx = 2; lx < GRID_W - 2; lx++) {
+      const cell = grid[ly * GRID_W + lx];
+      if (cell.waterType !== 'none') continue;
+      if (cell.height > SEA_LEVEL + 2) continue;
+
+      let nearOceanOrLake = false;
+      for (let dy = -2; dy <= 2 && !nearOceanOrLake; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) > 2) continue;
+          const nb = grid[(ly + dy) * GRID_W + (lx + dx)];
+          if (nb && (nb.waterType === 'ocean' || nb.waterType === 'lake')) {
+            nearOceanOrLake = true;
+            break;
+          }
+        }
+      }
+
+      if (nearOceanOrLake && cell.height <= SEA_LEVEL + 1) {
+        cell.biome = 'beach';
+        cell.surfaceMaterial = 'sand';
       }
     }
   }
