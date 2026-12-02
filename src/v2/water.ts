@@ -1,4 +1,5 @@
 import { CHUNK_SIZE } from './blocks';
+import { getDistanceToNearestRealmVillage } from './realm';
 import { hash2D, SeedStreams } from './rng';
 import { computeSlopeForCell, createBaseTerrainCell, SEA_LEVEL } from './terrain';
 import { TerrainCell } from './types';
@@ -37,6 +38,7 @@ export function generateChunkTerrainWithWater(
   if (!flatMode) {
     smoothTerrainGrid(grid);
     applyHydrology(grid, streams);
+    applyLakeCoherencePass(grid);
     applyCoastalBeaches(grid);
   }
 
@@ -78,6 +80,7 @@ function applyHydrology(grid: TerrainCell[], streams: SeedStreams): void {
     for (let lx = 0; lx < GRID_W; lx++) {
       const cell = grid[ly * GRID_W + lx];
       if (cell.waterType !== 'none') continue;
+      if (getDistanceToNearestRealmVillage(cell.x, cell.y, streams.terrain).organicDist < 24) continue;
 
       cell.flowAccumulation = cell.height > SEA_LEVEL ? 1 : 0;
       if (cell.height >= 7 && cell.moisture > 0.45) {
@@ -98,6 +101,7 @@ function applyHydrology(grid: TerrainCell[], streams: SeedStreams): void {
     for (let lx = 0; lx < GRID_W; lx++) {
       const cell = grid[ly * GRID_W + lx];
       if (cell.waterType !== 'none') continue;
+      if (getDistanceToNearestRealmVillage(cell.x, cell.y, streams.terrain).organicDist < 24) continue;
 
       let bestDir: [number, number] | null = null;
       let bestHeight = cell.height;
@@ -135,6 +139,7 @@ function applyHydrology(grid: TerrainCell[], streams: SeedStreams): void {
     for (let lx = 0; lx < GRID_W; lx++) {
       const cell = grid[ly * GRID_W + lx];
       if (cell.waterType !== 'none') continue;
+      if (getDistanceToNearestRealmVillage(cell.x, cell.y, streams.terrain).organicDist < 24) continue;
 
       if (cell.flowAccumulation >= 25) {
         const isRiver = cell.flowAccumulation >= 50;
@@ -169,6 +174,38 @@ function smoothTerrainGrid(grid: TerrainCell[]): void {
         const median = nbs[1];
         grid[idx].height = median;
         grid[idx].baseHeight = median;
+      }
+    }
+  }
+}
+
+/**
+ * Original-game Lake Coherence Pass:
+ * Removes isolated 1-tile water puddles (< 3 water neighbors) and fills
+ * 1-tile dry land holes surrounded by water (>= 6 water neighbors).
+ */
+function applyLakeCoherencePass(grid: TerrainCell[]): void {
+  const waterMask = grid.map((c) => c.waterLevel > 0);
+  for (let ly = 1; ly < GRID_W - 1; ly++) {
+    for (let lx = 1; lx < GRID_W - 1; lx++) {
+      const idx = ly * GRID_W + lx;
+      const cell = grid[idx];
+      if (cell.waterType === 'ocean' || cell.waterType === 'waterfall') continue;
+
+      let waterNeighbors = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          if (waterMask[(ly + dy) * GRID_W + (lx + dx)]) waterNeighbors++;
+        }
+      }
+
+      if (cell.waterLevel > 0 && waterNeighbors < 3) {
+        cell.waterLevel = 0;
+        cell.waterType = 'none';
+      } else if (cell.waterLevel === 0 && waterNeighbors >= 6) {
+        cell.waterLevel = Math.max(SEA_LEVEL, cell.height);
+        cell.waterType = 'pond';
       }
     }
   }

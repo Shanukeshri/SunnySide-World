@@ -1,4 +1,4 @@
-import { BlockMap, CHUNK_SIZE, chunkKey, PlaceResult } from './blocks';
+import { BLOCK_DEFS, BlockMap, CHUNK_SIZE, chunkKey, PlaceResult } from './blocks';
 import { populateChunkFeatures, populateChunkFlora } from './buildings';
 import { createSeedStreams, fbm3D, hash3D, SeedStreams } from './rng';
 import { computeSlopeForCell, SEA_LEVEL } from './terrain';
@@ -222,30 +222,59 @@ export class WorldV2 {
   canTraverse(fromX: number, fromY: number, toX: number, toY: number): TraversalResult {
     const fromCell = this.getTerrainCell(fromX, fromY);
     const toCell = this.getTerrainCell(toX, toY);
-    const fromZ = fromCell ? (fromCell.waterLevel > 0 ? fromCell.waterLevel : fromCell.height) : 1;
-    const toZ = toCell ? (toCell.waterLevel > 0 ? toCell.waterLevel : toCell.height) : 1;
+    const fromSurf = this.getSurfaceAt(fromX, fromY);
+    const toSurf = this.getSurfaceAt(toX, toY);
+    const fromZ =
+      fromSurf.surfaceZ >= 0
+        ? fromSurf.surfaceZ
+        : fromCell
+          ? fromCell.waterLevel > 0
+            ? fromCell.waterLevel
+            : fromCell.height
+          : 1;
+    const toZ =
+      toSurf.surfaceZ >= 0
+        ? toSurf.surfaceZ
+        : toCell
+          ? toCell.waterLevel > 0
+            ? toCell.waterLevel
+            : toCell.height
+          : 1;
     const deltaZ = toZ - fromZ;
 
-    // Check if cliff ladder or wooden stairs exist to bridge the levels
-    const fromBlock = this.blockMap.getBlock(fromX, fromY, fromZ);
-    const toBlock = this.blockMap.getBlock(toX, toY, toZ);
+    // Solid non-walkable obstacle on destination top (walls, fences, closed doors, roofs, furniture)
+    const toTopZ = this.blockMap.getColumnTopZ(toX, toY);
+    const toTopBlock = toTopZ >= 0 ? this.blockMap.getBlock(toX, toY, toTopZ) : undefined;
+    if (toTopBlock && !BLOCK_DEFS[toTopBlock.type].walkableTop) {
+      return { walkable: false, reason: 'cliff_wall', fromZ, toZ, deltaZ };
+    }
+
+    // Check if cliff ladder or bridge exists to connect levels/water
+    const fromBlock = this.blockMap.getBlock(fromX, fromY, Math.max(0, fromZ - 1));
+    const toBlock = this.blockMap.getBlock(toX, toY, Math.max(0, toZ - 1));
     const ladderBlock =
-      this.blockMap.getBlock(fromX, fromY, fromZ - 1) ||
-      this.blockMap.getBlock(toX, toY, toZ - 1) ||
+      this.blockMap.getBlock(fromX, fromY, fromZ) ||
+      this.blockMap.getBlock(toX, toY, toZ) ||
       this.blockMap.getBlock(toX, toY, fromZ);
 
     if (
       fromBlock?.type === 'cliff_ladder' ||
       toBlock?.type === 'cliff_ladder' ||
       ladderBlock?.type === 'cliff_ladder' ||
-      fromBlock?.type === 'bridge' ||
-      toBlock?.type === 'bridge'
+      fromSurf.surfaceType === 'bridge' ||
+      toSurf.surfaceType === 'bridge' ||
+      toSurf.surfaceType === 'pier'
     ) {
       return { walkable: true, reason: 'ladder', fromZ, toZ, deltaZ };
     }
 
-    // Check deep water
-    if (toCell && toCell.waterLevel > 0 && toCell.waterType !== 'pond' && toCell.waterType !== 'none') {
+    // Check deep water (cleared once player places bridge/pier/fill above waterLevel)
+    if (
+      toSurf.hasWater &&
+      toCell &&
+      toCell.waterType !== 'pond' &&
+      toCell.waterType !== 'none'
+    ) {
       return { walkable: false, reason: 'deep_water', fromZ, toZ, deltaZ };
     }
 

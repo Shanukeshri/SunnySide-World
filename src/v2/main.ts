@@ -1,53 +1,74 @@
+import { MainMenuUI } from '../client/MainMenuUI';
+import { NetworkClient } from '../client/NetworkClient';
+import { GameAudio } from '../game/GameAudio';
 import { AssetManagerV2 } from './assets';
 import { BLOCK_DEFS, PLAYER_HOTBAR_BLOCKS } from './blocks';
-import { CameraState, HoverState, RendererV2, TILE_SIZE } from './renderer';
+import { EntityManagerV2 } from './entities';
+import { generateProceduralHouse } from './houses';
+import { CameraState, HEIGHT_STEP, HoverState, RendererV2, TILE_SIZE } from './renderer';
 import { BlockType, DebugViewOptions } from './types';
 import { WorldV2 } from './world';
-import { generateProceduralHouse } from './houses';
+import 'playroomkit/style.css';
 
 async function bootstrapV2(): Promise<void> {
-  // Replace document body with clean fullscreen canvas
-  document.body.innerHTML = '';
-  document.body.style.margin = '0';
-  document.body.style.overflow = 'hidden';
-  document.body.style.background = '#0d131a';
-  document.body.style.fontFamily =
-    'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  document.body.style.color = '#e6edf3';
-  document.body.style.userSelect = 'none';
+  const loadingScreen = document.getElementById('loading-screen');
+  const loadingBar = document.getElementById('loading-bar-fill');
+  const loadingText = document.getElementById('loading-text');
+  if (loadingBar) loadingBar.style.width = '25%';
+  if (loadingText) loadingText.textContent = 'Generating World...';
 
-  const canvas = document.createElement('canvas');
-  canvas.style.display = 'block';
-  canvas.style.width = '100vw';
-  canvas.style.height = '100vh';
-  document.body.appendChild(canvas);
+  const canvas = document.getElementById('survival-game-canvas') as HTMLCanvasElement;
+  const gameView = document.getElementById('game-view');
+  const radarCanvas = document.getElementById('radar-canvas') as HTMLCanvasElement | null;
+  const radarCtx = radarCanvas?.getContext('2d') ?? null;
 
   const resize = () => {
+    if (!canvas) return;
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
   };
   resize();
   window.addEventListener('resize', resize);
 
-  // Load assets from master tilesheet
+  const world = new WorldV2('minecraft-ridge-valley', false);
+  world.ensureChunksAround(18, 12, 3);
+  const entities = new EntityManagerV2(world);
+  const mainMenu = new MainMenuUI();
+
+  // Show the live V2 single-player world right behind the loading screen & main menu
+  mainMenu.showMenu({ world, entities });
+
+  if (loadingBar) loadingBar.style.width = '55%';
+  if (loadingText) loadingText.textContent = 'Loading Sunnyside World Assets...';
   await AssetManagerV2.get().load();
 
-  const world = new WorldV2('minecraft-ridge-valley', false);
+  if (loadingBar) loadingBar.style.width = '90%';
+  if (loadingText) loadingText.textContent = 'Ready!';
+
   const renderer = new RendererV2(canvas);
+  const audio = GameAudio;
 
   const cam: CameraState = {
-    x: 18 * TILE_SIZE,
-    y: 12 * TILE_SIZE,
-    zoom: 0.88,
+    x: entities.player.x * TILE_SIZE,
+    y: entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP,
+    zoom: 1.0,
   };
-  (window as any).__v2 = { world, renderer, cam, generateProceduralHouse };
-
+  let followPlayer = true;
+  let gameStarted = false;
+  let isPaused = false;
   let selectedBlock: BlockType = 'grass';
+  let buildCategory: 'all' | 'houses' | 'farms' | 'stations' | 'blocks' = 'all';
   let hover: HoverState | null = null;
-  let mouseX = canvas.width / 2;
-  let mouseY = canvas.height / 2;
+  let mouseX = window.innerWidth / 2;
+  let mouseY = window.innerHeight / 2;
 
-  // Debug options (All OFF by default in NORMAL GAME MODE as requested)
+  // Multiplayer NetworkClient
+  let netClient: NetworkClient | null = null;
+  let inputSeq = 0;
+  let entitySyncTimer = 0;
+  let roomCodeText = '';
+  let playerCount = 1;
+
   const debug: DebugViewOptions = {
     showGrid: false,
     showChunkBorders: false,
@@ -58,46 +79,396 @@ async function bootstrapV2(): Promise<void> {
     showCollision: false,
   };
 
-  // Keyboard and Mouse input
+  async function startMultiplayer(inviteCode?: string, options?: { skipLobby?: boolean }): Promise<void> {
+    if (netClient) return;
+    const roomTag = document.getElementById('hud-room-code-tag');
+    const roomVal = document.getElementById('hud-room-code-val');
+    if (roomTag && roomVal) {
+      roomTag.classList.remove('hidden');
+      roomVal.textContent = 'CONNECTING...';
+    }
+
+    try {
+      netClient = new NetworkClient({
+        onSnapshot: (snap) => {
+          const seen = new Set<string>();
+          for (const sp of snap.players) {
+            if (sp.sessionId === netClient?.clientId) continue;
+            seen.add(sp.sessionId);
+            const prev = entities.remotePlayers.get(sp.sessionId);
+            const interp = netClient!.interpolator.getInterpolatedEntity(
+              sp.sessionId,
+              prev ? prev.x : sp.x,
+              prev ? prev.y : sp.y,
+              0.033
+            );
+            entities.upsertRemotePlayer(
+              sp.sessionId,
+              sp.name,
+              sp.hairstyle || 'longhair',
+              interp.x,
+              interp.y,
+              interp.vx,
+              interp.vy,
+              sp.facing,
+              sp.isSprinting,
+              world,
+              0.033,
+              sp.behaviorState
+            );
+          }
+          for (const id of Array.from(entities.remotePlayers.keys())) {
+            if (!seen.has(id)) entities.remotePlayers.delete(id);
+          }
+        },
+        onJoined: (snap) => {
+          if (snap.seed) {
+            world.regenerate(String(snap.seed), false);
+            world.ensureChunksAround(18, 12, 3);
+            entities.resetForWorld(world);
+            if (netClient?.isHost) {
+              entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
+            }
+            cam.x = entities.player.x * TILE_SIZE;
+            cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
+          }
+          roomCodeText = snap.roomCode || 'LIVE';
+          updateRoomTag();
+        },
+        onStatus: (_text, count) => {
+          playerCount = count || 1;
+          updateRoomTag();
+        },
+        onAction: (action) => {
+          if (action.sessionId === netClient?.clientId) return;
+          if (action.type === 'placeBlock' && action.blockType) {
+            world.ensureChunksAround(action.tx, action.ty, 1);
+            world.placeBlock(action.blockType, action.tx, action.ty, action.tz, 'player');
+          } else if (action.type === 'removeBlock') {
+            world.ensureChunksAround(action.tx, action.ty, 1);
+            world.removeTopBlock(action.tx, action.ty, 'player');
+          } else if (action.type === 'playerAnim' && action.anim) {
+            entities.triggerRemoteAction(action.sessionId, action.anim, action.x, action.y);
+          }
+        },
+        onSyncEntities: (data) => {
+          if (netClient?.isHost) return;
+          entities.applyEntitiesSync(data, world, netClient?.interpolator);
+        },
+      });
+
+      if (inviteCode) {
+        await netClient.joinWorld(inviteCode, entities.player.name, entities.player.hairstyle, options);
+      } else {
+        await netClient.hostWorld(entities.player.name, entities.player.hairstyle, options);
+      }
+      roomCodeText = netClient.roomCode || roomCodeText;
+      updateRoomTag();
+    } catch (err) {
+      console.warn('Multiplayer connect failed:', err);
+      if (roomVal) roomVal.textContent = 'OFFLINE';
+    }
+  }
+
+  function updateRoomTag(): void {
+    const roomTag = document.getElementById('hud-room-code-tag');
+    const roomVal = document.getElementById('hud-room-code-val');
+    if (!roomTag || !roomVal) return;
+    if (netClient && roomCodeText) {
+      roomTag.classList.remove('hidden');
+      roomVal.textContent = `${roomCodeText} · ${playerCount}P`;
+      roomTag.title = 'Click to copy Room Code';
+    } else {
+      roomTag.classList.add('hidden');
+    }
+  }
+
+  document.getElementById('hud-room-code-tag')?.addEventListener('click', () => {
+    if (roomCodeText) {
+      navigator.clipboard?.writeText(roomCodeText).catch(() => {});
+    }
+  });
+
+  // --- Original Game HUD Elements ---
+  const hpFill = document.getElementById('hud-hp-fill');
+  const hpVal = document.getElementById('hud-hp-val');
+  const hungerFill = document.getElementById('hud-hunger-fill');
+  const hungerVal = document.getElementById('hud-hunger-val');
+  const staminaFill = document.getElementById('hud-stamina-fill');
+  const staminaVal = document.getElementById('hud-stamina-val');
+  const clockEl = document.getElementById('hud-clock-time');
+  const actionPrompt = document.getElementById('game-action-prompt');
+  const hotbarContainer = document.getElementById('hotbar-slots-container');
+  const buildPanel = document.getElementById('compact-build-panel');
+  const buildGrid = document.getElementById('build-items-grid');
+  const pauseModal = document.getElementById('modal-pause');
+
+  function updateSurvivalHud(): void {
+    const p = entities.player;
+    if (hpFill) hpFill.style.width = `${Math.round((p.health / p.maxHealth) * 100)}%`;
+    if (hpVal) hpVal.textContent = `${Math.round(p.health)}/${p.maxHealth}`;
+    if (hungerFill) hungerFill.style.width = `${Math.round((p.hunger / p.maxHunger) * 100)}%`;
+    if (hungerVal) hungerVal.textContent = `${Math.round(p.hunger)}/${p.maxHunger}`;
+    if (staminaFill) staminaFill.style.width = `${Math.round((p.stamina / p.maxStamina) * 100)}%`;
+    if (staminaVal) staminaVal.textContent = `${Math.round(p.stamina)}/${p.maxStamina}`;
+  }
+
+  // Hotbar (8 clean tool/build slots matching original game UI)
+  const hotbarTools: Array<{ id: typeof entities.activeTool; name: string; icon: string }> = [
+    { id: 'axe', name: 'Axe', icon: '/assets/ui/axe.png' },
+    { id: 'pickaxe', name: 'Pickaxe', icon: '/assets/ui/pickaxe.png' },
+    { id: 'sword', name: 'Sword', icon: '/assets/ui/sword.png' },
+    { id: 'shovel', name: 'Shovel', icon: '/assets/ui/shovel.png' },
+    { id: 'water', name: 'Water', icon: '/assets/ui/water.png' },
+    { id: 'rod', name: 'Rod', icon: '/assets/ui/rod.png' },
+    { id: 'hammer', name: 'Build', icon: '/assets/ui/hammer.png' },
+    { id: 'carry', name: 'Basket', icon: '/assets/ui/basket.png' },
+  ];
+
+  function renderHotbar(): void {
+    if (!hotbarContainer) return;
+    hotbarContainer.innerHTML = '';
+    hotbarTools.forEach((tool, idx) => {
+      const slot = document.createElement('button');
+      const isActive = entities.activeTool === tool.id;
+      const label = tool.id === 'hammer' ? BLOCK_DEFS[selectedBlock].name : tool.name;
+      slot.className = `hotbar-slot${isActive ? ' active' : ''}`;
+      slot.title = `${label} [${idx + 1}] — Left Click to use`;
+      slot.style.cssText = 'display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:3px; min-width:52px; height:52px;';
+      slot.innerHTML = `
+        <span class="slot-key">${idx + 1}</span>
+        <img src="${tool.icon}" alt="${label}" style="width:22px; height:22px; image-rendering:pixelated;" />
+        <span style="font-size:8.5px; font-weight:700; color:#451a03; max-width:48px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1;">${label}</span>
+      `;
+      slot.onclick = () => {
+        entities.activeTool = tool.id;
+        renderHotbar();
+        renderBuildPalette();
+      };
+      hotbarContainer.appendChild(slot);
+    });
+  }
+
+  const BUILD_CATEGORIES: Record<'houses' | 'farms' | 'stations' | 'blocks', BlockType[]> = {
+    houses: ['wood_floor', 'stone_wall', 'wood_wall', 'plaster_wall', 'brick_wall', 'window_wall', 'door_closed', 'roof_tile', 'carpet'],
+    farms: ['grass', 'dirt', 'sand', 'bridge', 'fence'],
+    stations: ['bed', 'table', 'chair', 'bookshelf', 'chest', 'workbench', 'potted_plant', 'lantern'],
+    blocks: ['grass', 'dirt', 'stone', 'sand', 'snow', 'cobble_road', 'bridge'],
+  };
+
+  const buildTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#build-category-tabs .build-tab-btn'));
+  buildTabButtons.forEach((t) => {
+    t.classList.remove('active');
+    t.addEventListener('click', () => {
+      const cat = t.dataset.cat as 'houses' | 'farms' | 'stations' | 'blocks' | undefined;
+      if (!cat) return;
+      buildCategory = buildCategory === cat ? 'all' : cat;
+      buildTabButtons.forEach((b) => b.classList.toggle('active', b.dataset.cat === buildCategory));
+      renderBuildPalette();
+    });
+  });
+
+  function renderBuildPalette(): void {
+    if (!buildGrid) return;
+    buildGrid.innerHTML = '';
+    const list = buildCategory === 'all' ? PLAYER_HOTBAR_BLOCKS : BUILD_CATEGORIES[buildCategory];
+    list.forEach((type) => {
+      const def = BLOCK_DEFS[type];
+      const btn = document.createElement('button');
+      const active = type === selectedBlock && entities.activeTool === 'hammer';
+      btn.className = `build-item-btn${active ? ' active' : ''}`;
+      btn.style.cssText = `
+        display:flex; flex-direction:column; align-items:center; gap:4px; padding:6px;
+        border-radius:6px; cursor:pointer; background:${active ? '#fde68a' : 'rgba(255,255,255,0.55)'};
+        border:2px solid ${active ? '#b45309' : '#c4a47c'}; color:#451a03; font-size:10px; font-weight:700;
+      `;
+      btn.innerHTML = `
+        <span style="width:20px; height:20px; border-radius:4px; background:${def.topColorFallback}; border:1px solid rgba(0,0,0,0.45);"></span>
+        <span>${def.name}</span>
+      `;
+      btn.onclick = () => {
+        selectedBlock = type;
+        entities.activeTool = 'hammer';
+        renderHotbar();
+        renderBuildPalette();
+      };
+      buildGrid.appendChild(btn);
+    });
+  }
+
+  function renderMinimap(): void {
+    if (!radarCtx || !radarCanvas) return;
+    const w = radarCanvas.width;
+    const h = radarCanvas.height;
+    radarCtx.fillStyle = '#1b2b34';
+    radarCtx.fillRect(0, 0, w, h);
+
+    const px = Math.floor(entities.player.x);
+    const py = Math.floor(entities.player.y);
+    const scale = 3;
+    const halfW = Math.floor(w / (2 * scale));
+    const halfH = Math.floor(h / (2 * scale));
+
+    for (let dy = -halfH; dy <= halfH; dy++) {
+      for (let dx = -halfW; dx <= halfW; dx++) {
+        const cell = world.getTerrainCell(px + dx, py + dy);
+        if (!cell) continue;
+        let color = '#5ea84b';
+        if (cell.waterLevel > 0) color = '#3b82f6';
+        else if (cell.biome === 'autumn_forest') color = '#d97706';
+        else if (cell.biome === 'beach' || cell.biome === 'desert_badlands') color = '#e5c983';
+        else if (cell.biome === 'mountain_ridge') color = '#cbd5e1';
+        else if (cell.biome === 'swamp_ruins') color = '#3f624d';
+        else if (cell.biome === 'crystal_grove') color = '#9333ea';
+
+        radarCtx.fillStyle = color;
+        radarCtx.fillRect((dx + halfW) * scale, (dy + halfH) * scale, scale, scale);
+      }
+    }
+
+    // Draw nearby NPCs (gold) and remote players (cyan)
+    radarCtx.fillStyle = '#facc15';
+    for (const n of entities.npcs) {
+      const nx = Math.round((n.position.x - px + halfW) * scale);
+      const ny = Math.round((n.position.y - py + halfH) * scale);
+      if (nx >= 0 && nx < w && ny >= 0 && ny < h) radarCtx.fillRect(nx - 1, ny - 1, 2, 2);
+    }
+    radarCtx.fillStyle = '#38bdf8';
+    for (const rp of entities.remotePlayers.values()) {
+      const rx = Math.round((rp.x - px + halfW) * scale);
+      const ry = Math.round((rp.y - py + halfH) * scale);
+      if (rx >= 0 && rx < w && ry >= 0 && ry < h) radarCtx.fillRect(rx - 2, ry - 2, 4, 4);
+    }
+
+    // Local player dot at center
+    radarCtx.fillStyle = '#ffffff';
+    radarCtx.fillRect(halfW * scale - 2, halfH * scale - 2, 4, 4);
+    radarCtx.strokeStyle = '#16a34a';
+    radarCtx.lineWidth = 1;
+    radarCtx.strokeRect(halfW * scale - 2, halfH * scale - 2, 4, 4);
+  }
+
+  // --- Toolbar & Modal Listeners ---
+  function togglePause(force?: boolean): void {
+    isPaused = force !== undefined ? force : !isPaused;
+    pauseModal?.classList.toggle('hidden', !isPaused);
+  }
+
+  document.getElementById('btn-toggle-build')?.addEventListener('click', () => {
+    buildPanel?.classList.toggle('hidden');
+    if (buildPanel && !buildPanel.classList.contains('hidden')) {
+      entities.activeTool = 'hammer';
+      renderHotbar();
+    }
+    renderBuildPalette();
+  });
+  document.getElementById('btn-close-build')?.addEventListener('click', () => {
+    buildPanel?.classList.add('hidden');
+  });
+  document.getElementById('btn-toggle-audio')?.addEventListener('click', () => {
+    audio.toggleMute();
+  });
+  document.getElementById('btn-toggle-fullscreen')?.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  });
+  document.getElementById('btn-open-pause')?.addEventListener('click', () => togglePause(true));
+  document.getElementById('btn-close-pause')?.addEventListener('click', () => togglePause(false));
+  document.getElementById('btn-resume-game')?.addEventListener('click', () => togglePause(false));
+  document.getElementById('btn-reset-game')?.addEventListener('click', () => {
+    const newSeed = `sunnyside-${Math.floor(Math.random() * 100000)}`;
+    world.regenerate(newSeed, false);
+    world.ensureChunksAround(18, 12, 3);
+    entities.resetForWorld(world);
+    cam.x = entities.player.x * TILE_SIZE;
+    cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
+    togglePause(false);
+  });
+  document.getElementById('btn-menu-settings')?.addEventListener('click', () => {
+    togglePause(true);
+  });
+
+  // --- Keyboard & Mouse Input ---
   const keys = new Set<string>();
   let isDragging = false;
   let dragStartX = 0;
   let dragStartY = 0;
   let camStartX = 0;
   let camStartY = 0;
-  let toggleHeightsTest = () => {};
 
   window.addEventListener('keydown', (e) => {
-    if (document.activeElement?.tagName === 'INPUT') return;
+    if (!gameStarted || document.activeElement?.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
+    if (k === 'escape') {
+      togglePause();
+      return;
+    }
+    if (isPaused) return;
     keys.add(k);
 
-    // Number keys for hotbar selection
-    if (e.key >= '1' && e.key <= '9') {
+    if (e.key >= '1' && e.key <= '8') {
       const idx = Number(e.key) - 1;
-      if (idx < PLAYER_HOTBAR_BLOCKS.length) {
-        selectedBlock = PLAYER_HOTBAR_BLOCKS[idx];
+      if (idx < hotbarTools.length) {
+        entities.activeTool = hotbarTools[idx].id;
         renderHotbar();
+        renderBuildPalette();
       }
     }
-
-    // Hotkeys for debug toggles
-    if (k === 'g') toggleDebug('showGrid');
-    if (k === 'c') toggleDebug('showChunkBorders');
-    if (k === 'h') toggleDebug('showHeightmap');
-    if (k === 'b') toggleDebug('showBiomes');
-    if (k === 'w') toggleDebug('showHydrology');
-    if (k === 'u') toggleDebug('showUnderground');
-    if (k === 'f') toggleDebug('showCollision');
-    if (k === 't') toggleHeightsTest();
+    if (k === 'b') {
+      buildPanel?.classList.toggle('hidden');
+      if (buildPanel && !buildPanel.classList.contains('hidden')) {
+        entities.activeTool = 'hammer';
+        renderHotbar();
+      }
+      renderBuildPalette();
+    }
+    if (k === 'm') audio.toggleMute();
+    if (k === 'p') followPlayer = !followPlayer;
+    if (k === 'r') {
+      entities.triggerRoll();
+      netClient?.sendAction({
+        type: 'playerAnim',
+        anim: 'ROLL',
+        x: entities.player.x,
+        y: entities.player.y,
+      });
+    }
+    if (k === 'f') entities.feedOrEat();
+    if (k === 'q' || k === 'g') entities.playerEntity.isGuarding = true;
+    if (k === 'e') {
+      entities.triggerAction('DOING');
+      netClient?.sendAction({
+        type: 'playerAnim',
+        anim: 'DOING',
+        x: entities.player.x,
+        y: entities.player.y,
+      });
+    }
+    if (k === ' ') {
+      e.preventDefault();
+      entities.playerEntity.jump();
+      netClient?.sendAction({
+        type: 'playerAnim',
+        anim: 'JUMP',
+        x: entities.player.x,
+        y: entities.player.y,
+      });
+    }
   });
 
-  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
-
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    keys.delete(k);
+    if (k === 'q' || k === 'g') entities.playerEntity.isGuarding = false;
+  });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   canvas.addEventListener('mousedown', (e) => {
-    if (e.button === 1 || e.button === 2 || e.altKey) {
+    if (!gameStarted || isPaused) return;
+    if (e.button === 1 || e.altKey) {
       isDragging = true;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
@@ -106,12 +477,109 @@ async function bootstrapV2(): Promise<void> {
       return;
     }
 
+    // Right-click: Guard / Block stance
+    if (e.button === 2) {
+      entities.playerEntity.isGuarding = true;
+      return;
+    }
+
+    // Left-click: Execute active tool's mouse action
     if (e.button === 0 && hover) {
-      if (e.shiftKey) {
-        world.removeTopBlock(hover.tileX, hover.tileY, 'player');
+      const worldX = hover.tileX + 0.5;
+      const worldY = hover.tileY + 0.5;
+      entities.playerEntity.anim.flipX = worldX < entities.playerEntity.position.x;
+
+      const tool = entities.activeTool;
+      let anim: 'AXE' | 'MINING' | 'DIG' | 'ATTACK' | 'WATERING' | 'HAMMERING' | 'CASTING' | 'DOING' = 'ATTACK';
+      if (tool === 'axe') {
+        anim = 'AXE';
+        entities.damageNearbyEnemies(worldX, worldY, 14);
+        const cx = Math.floor(hover.tileX / 16);
+        const cy = Math.floor(hover.tileY / 16);
+        const chunk = world.chunks.get(`${cx},${cy}`);
+        if (chunk) {
+          const ti = chunk.props.findIndex(
+            (pr) => (pr.type.includes('tree') || pr.type === 'conifer') && Math.hypot(pr.x + 0.5 - worldX, pr.y + 0.5 - worldY) < 1.8
+          );
+          if (ti >= 0) {
+            const tr = chunk.props[ti];
+            entities.spawnVfx('vfx_dust_general', tr.x + 0.5, tr.y + 0.5, tr.z, 8, 0.06, 1.8);
+            chunk.props.splice(ti, 1);
+            entities.player.wood += 3;
+          }
+        }
+      } else if (tool === 'pickaxe') {
+        anim = 'MINING';
+        entities.damageNearbyEnemies(worldX, worldY, 12);
+        if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
+          entities.player.stone += 1;
+          entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.4);
+          netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY });
+        }
+      } else if (tool === 'sword') {
+        anim = 'ATTACK';
+        entities.damageNearbyEnemies(worldX, worldY, 22);
+      } else if (tool === 'shovel') {
+        anim = 'DIG';
+        const c = world.getTerrainCell(hover.tileX, hover.tileY);
+        if (c && c.waterLevel === 0) {
+          world.placeBlock('tilled_soil', hover.tileX, hover.tileY, c.height - 1, 'player');
+          entities.spawnVfx('vfx_dust_general', worldX, worldY, c.height, 8, 0.06, 1.2);
+          netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: hover.tileX, ty: hover.tileY, tz: c.height - 1 });
+        }
+      } else if (tool === 'water') {
+        anim = 'WATERING';
+        entities.spawnVfx('vfx_glint_1', worldX, worldY, hover.targetZ, 6, 0.08, 1.5);
+      } else if (tool === 'rod') {
+        anim = 'CASTING';
+        const waterCell = world.getTerrainCell(hover.tileX, hover.tileY);
+        if (waterCell && waterCell.waterLevel > 0) {
+          if (entities.fishingState === 'NONE') {
+            entities.fishingState = 'CASTING';
+            entities.fishingTimer = 0.7;
+            entities.playerEntity.anim.currentFrame = 0;
+            entities.playerEntity.anim.frameTimer = 0;
+            entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ, 4, 0.08, 1.5);
+          }
+          netClient?.sendAction({
+            type: 'playerAnim',
+            anim: 'CASTING',
+            x: entities.player.x,
+            y: entities.player.y,
+          });
+          return;
+        }
+      } else if (tool === 'hammer') {
+        anim = 'HAMMERING';
+        if (e.shiftKey) {
+          if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
+            entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.3);
+            netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY });
+          }
+        } else if (hover.canPlace) {
+          const placed = world.placeBlock(selectedBlock, hover.tileX, hover.tileY, hover.targetZ, 'player');
+          if (placed.ok) {
+            entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ + 1, 4, 0.06, 1.4);
+            netClient?.sendAction({
+              type: 'placeBlock',
+              blockType: selectedBlock,
+              tx: hover.tileX,
+              ty: hover.tileY,
+              tz: hover.targetZ,
+            });
+          }
+        }
       } else {
-        world.placeBlock(selectedBlock, hover.tileX, hover.tileY, hover.targetZ, 'player');
+        anim = 'DOING';
       }
+
+      entities.triggerAction(anim);
+      netClient?.sendAction({
+        type: 'playerAnim',
+        anim,
+        x: entities.player.x,
+        y: entities.player.y,
+      });
     }
   });
 
@@ -126,6 +594,7 @@ async function bootstrapV2(): Promise<void> {
 
   window.addEventListener('mouseup', () => {
     isDragging = false;
+    entities.playerEntity.isGuarding = false;
   });
 
   canvas.addEventListener(
@@ -133,260 +602,183 @@ async function bootstrapV2(): Promise<void> {
     (e) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      cam.zoom = Math.max(0.35, Math.min(2.8, cam.zoom * factor));
+      cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * factor));
     },
     { passive: false }
   );
 
-  // --- UI HUD (Top-Right, Collapsible so it never obscures the map) ---
-  let isCollapsed = false;
-  const hud = document.createElement('div');
-  hud.style.cssText = `
-    position: fixed; top: 14px; right: 14px; z-index: 20;
-    background: rgba(13, 20, 28, 0.88); border: 1px solid rgba(255,255,255,0.14);
-    border-radius: 12px; padding: 10px 14px; font-size: 11px; line-height: 1.4;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.45); backdrop-filter: blur(10px); max-width: 310px;
-    transition: all 0.2s ease;
-  `;
-  document.body.appendChild(hud);
-
-  const titleRow = document.createElement('div');
-  titleRow.style.cssText = `
-    font-weight: 700; font-size: 13px; color: #58a6ff;
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  `;
-  titleRow.innerHTML = `
-    <span>🗺️ V2 World Explorer</span>
-    <div style="display:flex; align-items:center; gap:8px;">
-      <span style="font-size:10px; font-weight:normal; color:#8b949e;" id="hud-fps">60 FPS</span>
-      <button id="hud-toggle-btn" style="background:#212b36; color:#c9d1d9; border:1px solid rgba(255,255,255,0.2); border-radius:4px; padding:2px 6px; font-size:10px; cursor:pointer;">[ — ]</button>
-    </div>
-  `;
-  hud.appendChild(titleRow);
-
-  const hudBody = document.createElement('div');
-  hudBody.style.cssText = 'margin-top: 8px;';
-  hud.appendChild(hudBody);
-
-  const toggleBtn = titleRow.querySelector('#hud-toggle-btn') as HTMLButtonElement;
-  toggleBtn.onclick = () => {
-    isCollapsed = !isCollapsed;
-    hudBody.style.display = isCollapsed ? 'none' : 'block';
-    toggleBtn.textContent = isCollapsed ? '[ + Menu ]' : '[ — ]';
-  };
-
-  // Controls Row: Seed + Preset + Regen
-  const controlsRow = document.createElement('div');
-  controlsRow.style.cssText = 'display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;';
-
-  const seedInput = document.createElement('input');
-  seedInput.type = 'text';
-  seedInput.value = world.seed;
-  seedInput.style.cssText = `
-    flex:1; min-width:100px; background:#080c10; color:#e6edf3;
-    border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:3px 6px; font-size:11px;
-  `;
-
-  const regenBtn = document.createElement('button');
-  regenBtn.textContent = 'Regenerate';
-  regenBtn.style.cssText = `
-    background:#238636; color:#fff; border:none; border-radius:6px;
-    padding:3px 8px; font-size:11px; font-weight:600; cursor:pointer;
-  `;
-  regenBtn.onclick = () => world.regenerate(seedInput.value || 'seed', world.flatMode);
-
-  const flatBtn = document.createElement('button');
-  flatBtn.textContent = 'Flat: OFF';
-  flatBtn.style.cssText = `
-    background:#212b36; color:#e6edf3; border:1px solid rgba(255,255,255,0.2);
-    border-radius:6px; padding:3px 6px; font-size:11px; cursor:pointer;
-  `;
-  flatBtn.onclick = () => {
-    world.regenerate(seedInput.value || 'seed', !world.flatMode);
-    flatBtn.textContent = `Flat: ${world.flatMode ? 'ON' : 'OFF'}`;
-  };
-
-  const testBtn = document.createElement('button');
-  testBtn.textContent = 'Stage 1 Test: OFF';
-  testBtn.style.cssText = `
-    background:#212b36; color:#e6edf3; border:1px solid rgba(255,255,255,0.2);
-    border-radius:6px; padding:3px 6px; font-size:11px; cursor:pointer;
-  `;
-  toggleHeightsTest = () => {
-    world.regenerate(seedInput.value || 'seed', world.flatMode, !world.testHeightsMode);
-    testBtn.textContent = `Stage 1 Test: ${world.testHeightsMode ? 'ON' : 'OFF'}`;
-    testBtn.style.background = world.testHeightsMode ? '#8957e5' : '#212b36';
-    if (world.testHeightsMode) {
-      cam.x = 16 * TILE_SIZE;
-      cam.y = 11 * TILE_SIZE;
-      cam.zoom = 1.0;
-    }
-  };
-  testBtn.onclick = toggleHeightsTest;
-
-  controlsRow.append(seedInput, regenBtn, flatBtn, testBtn);
-  hudBody.appendChild(controlsRow);
-
-  // Debug Toggles Row
-  const debugTitle = document.createElement('div');
-  debugTitle.style.cssText = 'font-size:10px; font-weight:600; color:#8b949e; margin-bottom:4px;';
-  debugTitle.textContent = 'DEBUG OVERLAYS (Toggles):';
-  hudBody.appendChild(debugTitle);
-
-  const debugRow = document.createElement('div');
-  debugRow.style.cssText = 'display:flex; gap:3px; flex-wrap:wrap; margin-bottom:8px;';
-
-  const debugBtns: Record<keyof DebugViewOptions, HTMLButtonElement> = {} as any;
-
-  const debugKeys: Array<{ key: keyof DebugViewOptions; label: string; keyHint: string }> = [
-    { key: 'showGrid', label: 'Grid', keyHint: 'G' },
-    { key: 'showChunkBorders', label: 'Chunks', keyHint: 'C' },
-    { key: 'showHeightmap', label: 'Heights', keyHint: 'H' },
-    { key: 'showBiomes', label: 'Biomes', keyHint: 'B' },
-    { key: 'showHydrology', label: 'Flow', keyHint: 'W' },
-    { key: 'showUnderground', label: 'Caves', keyHint: 'U' },
-    { key: 'showCollision', label: 'Collision', keyHint: 'F' },
-  ];
-
-  function toggleDebug(key: keyof DebugViewOptions): void {
-    debug[key] = !debug[key];
-    const btn = debugBtns[key];
-    if (btn) {
-      btn.style.background = debug[key] ? '#1f6feb' : '#161b22';
-      btn.style.borderColor = debug[key] ? '#58a6ff' : 'rgba(255,255,255,0.15)';
-    }
+  // --- Main Menu Integration ---
+  function enterGameView(): void {
+    document.querySelectorAll('.view-panel').forEach((el) => el.classList.remove('active'));
+    gameView?.classList.add('active');
+    resize();
+    gameStarted = true;
+    renderHotbar();
+    renderBuildPalette();
+    updateSurvivalHud();
   }
 
-  debugKeys.forEach(({ key, label, keyHint }) => {
-    const btn = document.createElement('button');
-    btn.innerHTML = `<b>${label}</b> [${keyHint}]`;
-    btn.style.cssText = `
-      background:#161b22; color:#c9d1d9; border:1px solid rgba(255,255,255,0.15);
-      border-radius:4px; padding:2px 5px; font-size:9.5px; cursor:pointer;
-    `;
-    btn.onclick = () => toggleDebug(key);
-    debugBtns[key] = btn;
-    debugRow.appendChild(btn);
+  mainMenu.setOnStartGame(async (mode, inviteCode) => {
+    enterGameView();
+    if (mode === 'multi' || mode === 'stream') {
+      await startMultiplayer(inviteCode);
+    }
   });
-  hudBody.appendChild(debugRow);
 
-  // Inspector Div
-  const infoDiv = document.createElement('div');
-  infoDiv.style.cssText = 'border-top: 1px solid rgba(255,255,255,0.1); padding-top: 6px;';
-  hudBody.appendChild(infoDiv);
+  if (loadingBar) loadingBar.style.width = '100%';
+  if (loadingText) loadingText.textContent = 'Ready!';
+  loadingScreen?.classList.add('hidden');
 
-  // Bottom Hotbar
-  const hotbar = document.createElement('div');
-  hotbar.style.cssText = `
-    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 6px; padding: 8px 12px; border-radius: 14px;
-    background: rgba(13, 20, 28, 0.92); border: 1px solid rgba(255,255,255,0.16);
-    backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: 20;
-  `;
-  document.body.appendChild(hotbar);
+  // Expose V2 state for automated testing / inspection
+  (window as any).__v2 = {
+    world,
+    renderer,
+    cam,
+    entities,
+    generateProceduralHouse,
+    startMultiplayer,
+    enterGameView,
+    getNetClient: () => netClient,
+  };
 
-  function renderHotbar(): void {
-    hotbar.innerHTML = '';
-    PLAYER_HOTBAR_BLOCKS.forEach((type, idx) => {
-      const def = BLOCK_DEFS[type];
-      const btn = document.createElement('button');
-      const active = type === selectedBlock;
-      btn.style.cssText = `
-        display:flex; flex-direction:column; align-items:center; gap:4px;
-        padding:6px 8px; border-radius:8px; cursor:pointer; min-width:54px;
-        background:${active ? 'rgba(56, 139, 253, 0.35)' : 'rgba(255,255,255,0.05)'};
-        border:1px solid ${active ? '#58a6ff' : 'rgba(255,255,255,0.12)'};
-        color:#e6edf3; font-size:10px;
-      `;
-      const swatch = document.createElement('div');
-      swatch.style.cssText = `
-        width:20px; height:20px; border-radius:4px;
-        background:${def.topColorFallback}; border:1px solid rgba(0,0,0,0.5);
-      `;
-      const label = document.createElement('span');
-      label.textContent = idx < 9 ? `${idx + 1}. ${def.name}` : def.name;
-      btn.append(swatch, label);
-      btn.onclick = () => {
-        selectedBlock = type;
-        renderHotbar();
-      };
-      hotbar.appendChild(btn);
-    });
+  // Optional autostart query param for quick dev/test
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('autostart') === '1') {
+    mainMenu.hideMenu();
+    enterGameView();
   }
-  renderHotbar();
 
+  // --- Main Game Loop ---
   let lastTime = performance.now();
-  let fps = 60;
+  let hudTick = 0;
+  let minimapTick = 0;
+  let gameMinutes = 8 * 60 + 30; // Start at 08:30 AM
 
   function frame(now: number): void {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
-    fps = fps * 0.9 + (1 / Math.max(0.001, dt)) * 0.1;
 
-    // Smooth camera panning with WASD / Arrow keys
-    const panSpeed = (520 / cam.zoom) * dt;
-    if (keys.has('w') || keys.has('arrowup')) cam.y -= panSpeed;
-    if (keys.has('s') || keys.has('arrowdown')) cam.y += panSpeed;
-    if (keys.has('a') || keys.has('arrowleft')) cam.x -= panSpeed;
-    if (keys.has('d') || keys.has('arrowright')) cam.x += panSpeed;
+    if (gameStarted && !isPaused) {
+      gameMinutes = (gameMinutes + dt * 2) % (24 * 60);
+      hudTick += dt;
+      minimapTick += dt;
 
-    // Stream chunks around camera
-    const centerTileX = Math.floor(cam.x / TILE_SIZE);
-    const centerTileY = Math.floor(cam.y / TILE_SIZE);
-    world.ensureChunksAround(centerTileX, centerTileY, 3);
+      if (hudTick > 0.2) {
+        hudTick = 0;
+        updateSurvivalHud();
 
-    // Update hover & placement preview
-    const { tileX, tileY } = renderer.screenToWorldTile(mouseX, mouseY, cam, world);
-    const topZ = world.blockMap.getColumnTopZ(tileX, tileY);
-    const targetZ = Math.max(0, topZ + 1);
-    const cell = world.getTerrainCell(tileX, tileY);
-    const check = world.blockMap.canPlaceBlock(selectedBlock, tileX, tileY, targetZ, {
-      waterLevel: cell?.waterLevel ?? 0,
-    });
-    hover = { tileX, tileY, targetZ, canPlace: check.ok, reason: check.reason };
+        if (clockEl) {
+          const totalM = Math.floor(gameMinutes);
+          const h24 = Math.floor(totalM / 60);
+          const m = totalM % 60;
+          const ampm = h24 >= 12 ? 'PM' : 'AM';
+          const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+          clockEl.textContent = `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+        }
 
-    // Render world
-    renderer.render(world, cam, hover, selectedBlock, debug, now);
+        const nearest = entities.getNearestInteractable();
+        if (actionPrompt) {
+          if (nearest) {
+            const descEl = actionPrompt.querySelector('.prompt-desc');
+            if (descEl) descEl.textContent = nearest.label.replace('[E] ', '');
+            actionPrompt.classList.remove('hidden');
+          } else {
+            actionPrompt.classList.add('hidden');
+          }
+        }
+      }
 
-    // Update HUD
-    const hudFps = document.getElementById('hud-fps');
-    if (hudFps) hudFps.textContent = `${Math.round(fps)} FPS`;
+      if (minimapTick > 0.35) {
+        minimapTick = 0;
+        renderMinimap();
+      }
 
-    const surf = world.getSurfaceAt(tileX, tileY);
-    const curZ = surf.surfaceZ;
-    const nCell = world.getTerrainCell(tileX, tileY - 1);
-    const sCell = world.getTerrainCell(tileX, tileY + 1);
-    const eCell = world.getTerrainCell(tileX + 1, tileY);
-    const wCell = world.getTerrainCell(tileX - 1, tileY);
+      // Player movement
+      let inX = 0;
+      let inY = 0;
+      if (keys.has('w') || keys.has('arrowup')) inY -= 1;
+      if (keys.has('s') || keys.has('arrowdown')) inY += 1;
+      if (keys.has('a') || keys.has('arrowleft')) inX -= 1;
+      if (keys.has('d') || keys.has('arrowright')) inX += 1;
 
-    const nZ = nCell ? (nCell.waterLevel > 0 ? nCell.waterLevel : nCell.height) : curZ;
-    const sZ = sCell ? (sCell.waterLevel > 0 ? sCell.waterLevel : sCell.height) : curZ;
-    const eZ = eCell ? (eCell.waterLevel > 0 ? eCell.waterLevel : eCell.height) : curZ;
-    const wZ = wCell ? (wCell.waterLevel > 0 ? wCell.waterLevel : wCell.height) : curZ;
-    const diffS = curZ - sZ;
+      if (followPlayer && !isDragging) {
+        entities.updatePlayer(dt, inX, inY, keys.has('shift'), world);
+        const targetCamX = entities.player.x * TILE_SIZE;
+        const targetCamY = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
+        cam.x += (targetCamX - cam.x) * Math.min(1, dt * 10);
+        cam.y += (targetCamY - cam.y) * Math.min(1, dt * 10);
+      } else {
+        const panSpeed = (520 / cam.zoom) * dt;
+        cam.x += inX * panSpeed;
+        cam.y += inY * panSpeed;
+      }
 
-    const sTraverse = world.canTraverse(tileX, tileY, tileX, tileY + 1);
-    const traverseHtml = sTraverse.walkable
-      ? `<span style="color:#4ade80; font-weight:600">Walkable (${sTraverse.reason} ΔZ=${sTraverse.deltaZ})</span>`
-      : `<span style="color:#f87171; font-weight:600">Blocked (${sTraverse.reason} ΔZ=${sTraverse.deltaZ})</span>`;
+      const centerTileX = Math.floor(cam.x / TILE_SIZE);
+      const centerTileY = Math.floor(cam.y / TILE_SIZE);
+      world.ensureChunksAround(centerTileX, centerTileY, 3);
 
-    const testBanner = world.testHeightsMode
-      ? `<div style="background:rgba(137,87,229,0.25); border:1px solid #8957e5; border-radius:4px; padding:2px 6px; margin-bottom:5px; font-weight:600; color:#d2a8ff; font-size:10px;">
-           STAGE 1 TEST: Valley(0), Flat(1), Hill(2,4), Plateau(6), Cliff(8-to-2 drop), Peak(10)
-         </div>`
-      : '';
+      // Animals & NPCs: Host simulates & broadcasts; Guest interpolates Host state
+      if (!netClient || netClient.isHost) {
+        entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
+        entities.updateAnimals(dt, world, gameMinutes);
+        if (netClient?.isHost) {
+          entitySyncTimer += dt;
+          if (entitySyncTimer >= 0.066) {
+            entitySyncTimer = 0;
+            netClient.sendEntitiesSync(entities.exportEntitiesSync());
+          }
+        }
+      } else {
+        entities.updateGuestEntities(dt, world, netClient.interpolator);
+      }
 
-    infoDiv.innerHTML = `
-      ${testBanner}
-      <div>Chunks: <b>${world.chunks.size}</b> &nbsp;|&nbsp; Blocks: <b>${world.blockMap.getBlockCount()}</b> &nbsp;|&nbsp; Props: <b>${world.props.size}</b></div>
-      <div>Cursor: (${tileX}, ${tileY}) &nbsp; Surface Z: <b>${curZ}</b> &nbsp;|&nbsp; Slope: <b>${cell?.slopeClass ?? '-'}</b></div>
-      <div>Neighbors: <b>[N:${nZ}, S:${sZ}, E:${eZ}, W:${wZ}]</b> &nbsp; South Exposed: <b>${diffS > 0 ? `${diffS} levels (${diffS * 24}px)` : 'None'}</b></div>
-      <div>South Traversal: ${traverseHtml}</div>
-      <div>Biome: <b style="color:#58a6ff">${cell?.biome ?? '-'}</b> &nbsp;|&nbsp; Water: <b>${cell?.waterType ?? 'none'}</b></div>
-      <div style="opacity:0.65; margin-top:4px; font-size:11px;">
-        WASD/Right-Drag: Pan &nbsp;|&nbsp; Wheel: Zoom &nbsp;|&nbsp; Click: Place &nbsp;|&nbsp; Shift+Click: Remove
-      </div>
-    `;
+      // Send local player position, facing, and animation state
+      if (netClient) {
+        netClient.sendInput(entities.player.vx, entities.player.vy, entities.player.isSprinting, ++inputSeq, dt, {
+          posX: entities.playerEntity.position.x,
+          posY: entities.playerEntity.position.y,
+          facing: entities.player.facing,
+          behaviorState: entities.playerEntity.anim.action || entities.playerEntity.behaviorState,
+          animFrame: entities.playerEntity.anim.currentFrame,
+        });
+      }
+
+      const { tileX, tileY } = renderer.screenToWorldTile(mouseX, mouseY, cam, world);
+      const topZ = world.blockMap.getColumnTopZ(tileX, tileY);
+      const cell = world.getTerrainCell(tileX, tileY);
+      const waterLevel = cell?.waterLevel ?? 0;
+      const isWaterDeck =
+        waterLevel > 0 &&
+        topZ < waterLevel &&
+        (selectedBlock === 'bridge' || selectedBlock === 'pier');
+      const targetZ = isWaterDeck ? waterLevel : Math.max(0, topZ + 1);
+      const check = world.blockMap.canPlaceBlock(selectedBlock, tileX, tileY, targetZ, {
+        waterLevel,
+      });
+      const standingHere =
+        Math.floor(entities.player.x) === tileX &&
+        Math.floor(entities.player.y) === tileY;
+      const blocksSelf = standingHere && !BLOCK_DEFS[selectedBlock].walkableTop;
+      hover = {
+        tileX,
+        tileY,
+        targetZ,
+        canPlace: check.ok && !blocksSelf,
+        reason: blocksSelf ? 'Move off tile to build wall' : check.reason,
+        isWaterDeck,
+      };
+
+      renderer.render(
+        world,
+        cam,
+        hover,
+        selectedBlock,
+        debug,
+        now,
+        entities,
+        entities.activeTool === 'hammer',
+      );
+    }
 
     requestAnimationFrame(frame);
   }

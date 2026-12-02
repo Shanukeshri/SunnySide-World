@@ -39,9 +39,39 @@ export class LifeformRenderer {
   private masterTilesheetImg: HTMLImageElement;
   private imageCache: Map<string, HTMLImageElement> = new Map();
   private loadedImages: Set<string> = new Set();
+  private cleanAnimalCache: Map<string, HTMLCanvasElement> = new Map();
 
   constructor() {
     this.masterTilesheetImg = getMasterTilesheetImage();
+  }
+
+  private getCleanAnimalCanvas(sheetPath: string, rect: { x: number; y: number; w: number; h: number }): HTMLCanvasElement | null {
+    const cached = this.cleanAnimalCache.get(sheetPath);
+    if (cached) return cached;
+    if (!this.masterTilesheetImg || !this.masterTilesheetImg.complete || this.masterTilesheetImg.naturalWidth <= 0) {
+      return null;
+    }
+    const c = document.createElement('canvas');
+    c.width = rect.w;
+    c.height = rect.h;
+    const cctx = c.getContext('2d');
+    if (!cctx) return null;
+    cctx.imageSmoothingEnabled = false;
+    cctx.drawImage(this.masterTilesheetImg, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+    // Strip semi-transparent baked shadow puddles (alpha < 180) so we can render a single crisp ground-anchored shadow
+    const imgData = cctx.getImageData(0, 0, rect.w, rect.h);
+    const data = imgData.data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 0 && data[i] < 180) {
+        data[i] = 0;
+        data[i - 1] = 0;
+        data[i - 2] = 0;
+        data[i - 3] = 0;
+      }
+    }
+    cctx.putImageData(imgData, 0, 0);
+    this.cleanAnimalCache.set(sheetPath, c);
+    return c;
   }
 
   public preloadImage(src: string): void {
@@ -117,33 +147,37 @@ export class LifeformRenderer {
 
     const zoomScale = (cellSize / 24) * scaleMultiplier;
     const jumpOffset = (entity.anim?.jumpOffset || 0) + (entity.anim?.playerHopOffset || 0);
+    const fallOffsetPx = entity.anim?.fallOffsetPx || 0;
+    const totalAirPx = jumpOffset * zoomScale + fallOffsetPx;
 
-    const jumpRatio = Math.min(1.0, Math.max(0, jumpOffset / 16));
-    const shadowScale = Math.max(0.7, 1.0 - jumpRatio * 0.25);
+    const jumpRatio = Math.min(1.0, Math.max(0, totalAirPx / 28));
+    const shadowScale = Math.max(0.65, 1.0 - jumpRatio * 0.30);
     const shadowRadiusX = (config.shadowRadiusX || 10) * zoomScale * shadowScale;
     const shadowRadiusY = (config.shadowRadiusY || 4) * zoomScale * shadowScale;
+    const isHuman = entity.type === 'PLAYER' || entity.type === 'NPC' || entity.species === 'player' || entity.species === 'villager';
+    const shadowOffsetY = isHuman ? -1 * zoomScale : -0.5 * zoomScale;
 
-    if (entity.species === 'duck') {
+    if (entity.species === 'duck' && entity.isInWater) {
       this.renderWaterWake(ctx, screenX, screenY, shadowRadiusX, shadowRadiusY);
     } else {
-      this.renderShadow(ctx, screenX, screenY, shadowRadiusX, shadowRadiusY);
+      // Single clean ground-anchored shadow under feet (baked animal sprite shadows are stripped)
+      this.renderShadow(ctx, screenX, screenY + shadowOffsetY, shadowRadiusX, shadowRadiusY);
     }
 
     const visualOffsetY =
       (entity.anim?.eatingBobOffset || 0) * zoomScale -
-      jumpOffset * zoomScale;
+      totalAirPx;
 
     // Check if entity is human character (Player or NPC) with specialized animation state
-    const isHuman = entity.type === 'PLAYER' || entity.type === 'NPC' || entity.species === 'player' || entity.species === 'villager';
-    const actionKey = forcedAction || entity.anim?.action || (
+    const derivedAction =
       entity.behaviorState === 'DEAD' ? 'DEATH' :
       entity.behaviorState === 'WATERING' ? 'WATERING' :
       entity.behaviorState === 'DIG' ? 'DIG' :
       entity.behaviorState === 'ATTACK' ? 'ATTACK' :
-      entity.behaviorState === 'WALK' ? 'WALK' :
-      'IDLE'
-    );
-    const animDef = isHuman ? HUMAN_ANIMATIONS[actionKey] || HUMAN_ANIMATIONS['WALK'] : null;
+      (entity.behaviorState === 'WALK' && (!entity.movement || entity.movement.isMoving)) ? 'WALK' :
+      'IDLE';
+    const actionKey = forcedAction || entity.anim?.action || derivedAction;
+    const animDef = isHuman ? HUMAN_ANIMATIONS[actionKey] || HUMAN_ANIMATIONS['IDLE'] : null;
 
     let sheetPath = config.spriteAsset.sheetPath;
     let totalFrames = config.spriteAsset.totalFrames;
@@ -241,15 +275,28 @@ export class LifeformRenderer {
 
       // 2. Layered hairstyle overlay
       if (entity.hairstyle) {
-        let hairPath = `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/WALKING/${entity.hairstyle}_walk_strip8.png`;
         const tryHairPath = `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${animDef.folder}/${entity.hairstyle}_${animDef.prefix}_strip${animDef.totalFrames}.png`;
-        if (getAtlasRect(tryHairPath)) hairPath = tryHairPath;
+        let hairRect = getAtlasRect(tryHairPath);
+        let hairFrameIndex = fIndex;
 
-        const hairRect = getAtlasRect(hairPath);
+        if (!hairRect) {
+          // Actions without dedicated hair strips in master_tilesheet.png
+          if (actionKey === 'ROLL' || (actionKey === 'DEATH' && fIndex >= 2)) {
+            hairRect = null;
+          } else if (actionKey === 'SWIMMING') {
+            hairRect = getAtlasRect(`/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/WALKING/${entity.hairstyle}_walk_strip8.png`);
+          } else {
+            hairRect = getAtlasRect(`/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/IDLE/${entity.hairstyle}_idle_strip9.png`);
+            hairFrameIndex = 0;
+          }
+        }
+
         if (this.masterTilesheetImg && hairRect) {
+          const hairFrames = Math.max(1, Math.floor(hairRect.w / frameW));
+          const safeHairFrame = hairFrameIndex % hairFrames;
           ctx.drawImage(
             this.masterTilesheetImg,
-            hairRect.x + frameX,
+            hairRect.x + safeHairFrame * frameW,
             hairRect.y + frameY,
             frameW,
             frameH,
@@ -261,21 +308,17 @@ export class LifeformRenderer {
         }
       }
 
-      // 3. Layered Tool Movement Overlay (paired with base across all 20 actions)
-      const toolActionSet = new Set([
-        'AXE', 'MINING', 'ATTACK', 'DIG', 'WATERING', 'HAMMERING',
-        'CASTING', 'REELING', 'CAUGHT', 'DOING', 'CARRY', 'ROLL',
-        'SWIMMING', 'IDLE', 'WALK', 'WALKING', 'RUN', 'JUMP', 'HURT', 'DEATH'
-      ]);
-      const shouldDrawTool = entity.anim?.showTool ?? (entity.anim?.hasTool || actionKey === 'WATERING' || actionKey === 'DIG' || actionKey === 'AXE' || actionKey === 'MINING');
-
+      // 3. Layered Front-Hand / Tool Movement Overlay (paired with base across actions)
+      const shouldDrawTool = entity.anim?.showTool !== false;
       if (shouldDrawTool) {
         const toolPath = `/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Human/${animDef.folder}/tools_${animDef.prefix}_strip${animDef.totalFrames}.png`;
         const toolRect = getAtlasRect(toolPath);
         if (this.masterTilesheetImg && toolRect) {
+          const toolFrames = Math.max(1, Math.floor(toolRect.w / frameW));
+          const safeToolFrame = fIndex % toolFrames;
           ctx.drawImage(
             this.masterTilesheetImg,
-            toolRect.x + frameX,
+            toolRect.x + safeToolFrame * frameW,
             toolRect.y + frameY,
             frameW,
             frameH,
@@ -299,17 +342,32 @@ export class LifeformRenderer {
         const frameX = (currentFrame % totalFrames) * strideX + sourceCropX;
         const frameY = sourceCropY;
 
-        ctx.drawImage(
-          this.masterTilesheetImg,
-          animRect.x + frameX,
-          animRect.y + frameY,
-          frameW,
-          frameH,
-          -drawW / 2,
-          -drawH + originYOffset,
-          drawW,
-          drawH
-        );
+        const cleanAnimal = entity.type === 'ANIMAL' ? this.getCleanAnimalCanvas(sheetPath, animRect) : null;
+        if (cleanAnimal) {
+          ctx.drawImage(
+            cleanAnimal,
+            frameX,
+            frameY,
+            frameW,
+            frameH,
+            -drawW / 2,
+            -drawH + originYOffset,
+            drawW,
+            drawH
+          );
+        } else {
+          ctx.drawImage(
+            this.masterTilesheetImg,
+            animRect.x + frameX,
+            animRect.y + frameY,
+            frameW,
+            frameH,
+            -drawW / 2,
+            -drawH + originYOffset,
+            drawW,
+            drawH
+          );
+        }
       } else {
         ctx.fillStyle = entity.type === 'PLAYER' ? '#60a5fa' : entity.type === 'NPC' ? '#f59e0b' : '#34d399';
         ctx.beginPath();

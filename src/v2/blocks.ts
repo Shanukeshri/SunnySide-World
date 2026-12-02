@@ -729,7 +729,13 @@ export class BlockMap {
     if (options.waterLevel && options.waterLevel > z && !def.canPlaceInWater) {
       return { ok: false, reason: 'Cannot place this block underwater' };
     }
-    if (!options.skipSupportCheck && z > 0) {
+    const isWaterDeck = Boolean(
+      options.waterLevel &&
+      options.waterLevel > 0 &&
+      z === options.waterLevel &&
+      (type === 'bridge' || type === 'pier')
+    );
+    if (!options.skipSupportCheck && z > 0 && !isWaterDeck) {
       const below = this.blocks.get(blockKey(x, y, z - 1));
       if (!below || !BLOCK_DEFS[below.type].supportsAbove) {
         return { ok: false, reason: 'Requires supporting block below' };

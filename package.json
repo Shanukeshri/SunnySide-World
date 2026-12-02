@@ -8,16 +8,12 @@
     "server": "tsx src/server/index.ts",
     "start": "tsx src/server/index.ts",
     "dev:all": "concurrently -k -p \"[{name}]\" -n \"CLIENT,SERVER\" -c \"cyan,magenta\" \"vite --port 3000 --host\" \"tsx src/server/index.ts\"",
-    "test:multiplayer": "node scripts/multiplayer-smoke-test.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@geckos.io/snapshot-interpolation": "^1.1.1",
-    "phaser": "^3.88.2",
     "playroomkit": "^0.0.97",
-    "socket.io": "^4.8.3",
-    "socket.io-client": "^4.8.3",
     "tsx": "^4.23.13"
   },
   "devDependencies": {

@@ -1,5 +1,4 @@
-import { SettlementData } from "../generation/SettlementGenerator";
-import { EnvironmentDetector } from "./EnvironmentDetector";
+import { SettlementData, EnvironmentDetector } from "./EnvironmentDetector";
 import { Animal } from "./Animal";
 import { NPC } from "./NPC";
 import { Player } from "./Player";

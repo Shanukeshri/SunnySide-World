@@ -1,10 +1,39 @@
 import { AssetManagerV2 } from "./assets";
 import { BLOCK_DEFS } from "./blocks";
-import { BlockType, DebugViewOptions, PropRecord, TerrainCell } from "./types";
+import { EntityManagerV2, getEnemyAnimSpec } from "./entities";
+import { BlockRecord, BlockType, DebugViewOptions, PropRecord, TerrainCell } from "./types";
 import { WorldV2 } from "./world";
 
 export const TILE_SIZE = 32;
 export const HEIGHT_STEP = 28;
+
+/**
+ * Explicit mapping of every block type's top and side textures so placed blocks
+ * and previews render with matching top and side materials.
+ */
+export const BLOCK_TEXTURE_MAP: Partial<Record<BlockType, { top: string; side: string }>> = {
+  grass: { top: "grass_textured_01", side: "cliff_face_center" },
+  dirt: { top: "dirt_block_tile", side: "dirt_block_tile" },
+  stone: { top: "stone_tile_01", side: "stone_tile_01" },
+  sand: { top: "sand_tile_01", side: "sand_tile_01" },
+  snow: { top: "snow_grass", side: "snow_grass" },
+  cobble_road: { top: "stone_tile_01", side: "stone_tile_01" },
+  bridge: { top: "wood_floor_tile", side: "wood_floor_tile" },
+  pier: { top: "pier_wood", side: "pier_wood" },
+  wood_floor: { top: "wood_floor_tile", side: "wood_floor_tile" },
+  stone_floor: { top: "stone_floor_tile", side: "stone_floor_tile" },
+  wood_wall: { top: "wood_wall_texture", side: "wood_wall_texture" },
+  stone_wall: { top: "stone_wall_tile", side: "stone_wall_tile" },
+  plaster_wall: { top: "plaster_wall_tile", side: "plaster_wall_tile" },
+  brick_wall: { top: "brick_wall_tile", side: "brick_wall_tile" },
+  window_wall: { top: "window_wall_tile", side: "window_wall_tile" },
+  door_closed: { top: "door_closed_tile", side: "door_closed_tile" },
+  door_open: { top: "door_open_tile", side: "door_open_tile" },
+  roof_tile: { top: "roof_terracotta", side: "roof_terracotta" },
+  ore_coal: { top: "ore_coal", side: "ore_coal" },
+  ore_iron: { top: "ore_iron", side: "ore_iron" },
+  ore_gold: { top: "ore_gold", side: "ore_gold" },
+};
 
 export interface CameraState {
   x: number;
@@ -18,11 +47,13 @@ export interface HoverState {
   targetZ: number;
   canPlace: boolean;
   reason?: string;
+  isWaterDeck?: boolean;
 }
 
 export class RendererV2 {
   private ctx: CanvasRenderingContext2D;
   private assets: AssetManagerV2;
+  private currentPlayerPos: { x: number; y: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -30,6 +61,73 @@ export class RendererV2 {
     this.ctx = ctx;
     this.assets = AssetManagerV2.get();
     ctx.imageSmoothingEnabled = false;
+  }
+
+  private getColumnRenderInfo(
+    x: number,
+    y: number,
+    cell: TerrainCell,
+    world: WorldV2,
+  ): {
+    effCurZ: number;
+    topZ: number;
+    topBlock: BlockRecord | undefined;
+    isWaterSurface: boolean;
+    isWaterDeck: boolean;
+  } {
+    const topZ = world.blockMap.getColumnTopZ(x, y);
+    const topBlock =
+      topZ >= 0 ? world.blockMap.getBlock(x, y, topZ) : undefined;
+
+    if (cell.waterLevel > 0) {
+      if (topZ < cell.waterLevel) {
+        return {
+          effCurZ: cell.waterLevel,
+          topZ,
+          topBlock,
+          isWaterSurface: true,
+          isWaterDeck: false,
+        };
+      }
+      if (
+        topZ === cell.waterLevel &&
+        (topBlock?.type === "bridge" || topBlock?.type === "pier")
+      ) {
+        return {
+          effCurZ: cell.waterLevel,
+          topZ,
+          topBlock,
+          isWaterSurface: true,
+          isWaterDeck: true,
+        };
+      }
+      return {
+        effCurZ: topZ + 1,
+        topZ,
+        topBlock,
+        isWaterSurface: true,
+        isWaterDeck: false,
+      };
+    }
+
+    return {
+      effCurZ: Math.max(0, topZ + 1),
+      topZ,
+      topBlock,
+      isWaterSurface: false,
+      isWaterDeck: false,
+    };
+  }
+
+  private getVisualZAt(
+    x: number,
+    y: number,
+    world: WorldV2,
+    fallbackZ: number,
+  ): number {
+    const cell = world.getTerrainCell(x, y);
+    if (!cell) return fallbackZ;
+    return this.getColumnRenderInfo(x, y, cell, world).effCurZ;
   }
 
   screenToWorldTile(
@@ -45,22 +143,17 @@ export class RendererV2 {
 
     // 2.5D Elevation Raycast: Check candidate rows from front (south) to back (north)
     // A tile at row cy with height Z appears visually at y*T - Z*S (shifted upward).
-    // Test rows starting from approxTy + 8 down to approxTy - 1.
-    for (let cy = approxTy + 8; cy >= approxTy - 1; cy--) {
+    // Test rows starting from approxTy + 14 down to approxTy - 1.
+    for (let cy = approxTy + 14; cy >= approxTy - 1; cy--) {
       const cell = world.getTerrainCell(tx, cy);
       if (!cell) continue;
 
-      const effZ = cell.waterLevel > 0 ? cell.waterLevel : cell.height;
+      const effZ = this.getColumnRenderInfo(tx, cy, cell, world).effCurZ;
       const topY = cy * TILE_SIZE - effZ * HEIGHT_STEP;
       const botTopFaceY = topY + TILE_SIZE;
 
       // Check exposed vertical south cliff
-      const sCell = world.getTerrainCell(tx, cy + 1);
-      const sZ = sCell
-        ? sCell.waterLevel > 0
-          ? sCell.waterLevel
-          : sCell.height
-        : effZ;
+      const sZ = this.getVisualZAt(tx, cy + 1, world, effZ);
       const diffS = Math.max(0, effZ - sZ);
       const cliffBotY = botTopFaceY + diffS * HEIGHT_STEP;
 
@@ -82,7 +175,12 @@ export class RendererV2 {
     selectedBlock: BlockType,
     debug: DebugViewOptions,
     timeMs: number,
+    entities?: EntityManagerV2,
+    isBuildMode = false,
   ): void {
+    this.currentPlayerPos = entities
+      ? { x: entities.playerEntity.position.x, y: entities.playerEntity.position.y }
+      : null;
     const { ctx, canvas } = this;
     ctx.imageSmoothingEnabled = false;
 
@@ -139,130 +237,51 @@ export class RendererV2 {
         const cell = world.getTerrainCell(x, y);
         if (!cell) continue;
 
-        const curZ = cell.height;
-        const effCurZ = cell.waterLevel > 0 ? cell.waterLevel : curZ;
+        const colInfo = this.getColumnRenderInfo(x, y, cell, world);
+        const effCurZ = colInfo.effCurZ;
         const px = x * TILE_SIZE;
         const py = y * TILE_SIZE - effCurZ * HEIGHT_STEP;
 
-        // A. Top Face (Water, Path, Bridge, Pier, Farmland, Sand, Stone, Grass)
-        if (cell.waterLevel > 0) {
+        // A. Top Face (Water, Decks, Paths, Floors, Walls, Furniture, Natural Terrain)
+        if (colInfo.isWaterSurface && colInfo.topZ < cell.waterLevel) {
           this.drawWaterTile(px, py, x, y, cell, world, timeMs);
           const hasBridge =
             world.blockMap.getBlock(x, y, 2)?.type === "bridge" ||
-            world.blockMap.getBlock(x, y, cell.waterLevel)?.type === "bridge" ||
-            world.blockMap.getBlock(x, y, curZ)?.type === "bridge";
+            world.blockMap.getBlock(x, y, cell.height)?.type === "bridge";
           if (hasBridge) {
             this.drawBridgeTile(px, py, x, y, world);
           }
-        } else {
-          const topBlock = world.blockMap.getBlock(x, y, curZ - 1);
-          const blockType = topBlock ? topBlock.type : cell.surfaceMaterial;
-
-          if (blockType === "dirt_path") {
-            this.drawNaturalGround(px, py, x, y, cell, "grass");
-            this.drawAutotiledDirtPath(px, py, x, y, world);
-          } else if (blockType === "bridge") {
-            this.drawBridgeTile(px, py, x, y, world);
-          } else if (blockType === "pier") {
+        } else if (colInfo.isWaterDeck && colInfo.topBlock) {
+          this.drawWaterTile(px, py, x, y, cell, world, timeMs);
+          if (colInfo.topBlock.type === "pier") {
             this.drawSpriteOrFallback("pier_wood", px, py, "#854d0e");
-          } else if (
-            blockType === "tilled_soil" ||
-            blockType === "wheat_crop"
-          ) {
-            this.drawFarmlandSoil(px, py, x, y, blockType === "wheat_crop");
-          } else if (blockType === "sand") {
-            this.drawNaturalGround(px, py, x, y, cell, blockType);
-            this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
-          } else if (blockType === "stone") {
-            this.drawNaturalGround(px, py, x, y, cell, blockType);
-            this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
-          } else if (blockType === "dirt") {
-            this.drawSpriteOrFallback("dirt_block_tile", px, py, "#784826");
-          } else if (blockType === "mud") {
-            this.drawNaturalGround(px, py, x, y, cell, blockType);
-            this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
-          } else if (blockType === "snow") {
-            this.drawSeamlessSlice("top_snow", x, y, px, py, "#e2e8f0");
-          } else if (blockType === "water_bed") {
-            this.drawSpriteOrFallback("water_tile_01", px, py, "#1e40af");
-          } else if (blockType === "cobble_road") {
-            this.drawSeamlessSlice(
-              "top_stone_mountain",
-              x,
-              y,
-              px,
-              py,
-              "#94a3b8",
-            );
-          } else if (blockType === "wood_floor") {
-            this.drawSpriteOrFallback("wood_floor_tile", px, py, "#b4783e");
-          } else if (blockType === "stone_floor") {
-            this.drawSeamlessSlice(
-              "top_stone_mountain",
-              x,
-              y,
-              px,
-              py,
-              "#cbd5e1",
-            );
-          } else if (
-            blockType === "wood_wall" ||
-            blockType === "stone_wall" ||
-            blockType === "plaster_wall" ||
-            blockType === "brick_wall" ||
-            blockType === "window_wall" ||
-            blockType === "door_closed" ||
-            blockType === "door_open"
-          ) {
-            this.drawConnectedWall(px, py, x, y, curZ - 1, blockType, world);
-          } else if (blockType === "roof_tile") {
-            this.drawSpriteOrFallback("roof_terracotta", px, py, "#b91c1c");
-          } else if (blockType === "fence") {
-            this.drawNaturalGround(px, py, x, y, cell, "grass");
-            this.drawConnectedFence(px, py, x, y, curZ - 1, world);
-          } else if (blockType === "carpet") {
-            this.drawConnectedCarpet(px, py, x, y, curZ - 1, world);
-          } else if (
-            blockType === "bed" ||
-            blockType === "table" ||
-            blockType === "chair" ||
-            blockType === "bookshelf" ||
-            blockType === "chest" ||
-            blockType === "workbench" ||
-            blockType === "potted_plant" ||
-            blockType === "lantern"
-          ) {
-            const under = world.blockMap.getBlock(x, y, curZ - 2);
-            if (under?.type === "stone_floor") {
-              this.drawSpriteOrFallback("stone_floor_tile", px, py, "#cbd5e1");
-            } else if (under?.type === "wood_floor") {
-              this.drawSpriteOrFallback("wood_floor_tile", px, py, "#b4783e");
-            } else {
-              this.drawNaturalGround(px, py, x, y, cell, "grass");
-            }
-            const spriteMap: Record<string, string> = {
-              bed: "interior_bed",
-              table: "interior_table",
-              chair: "interior_chair",
-              bookshelf: "interior_bookshelf",
-              chest: "interior_chest",
-              workbench: "interior_workbench",
-              potted_plant: "interior_plant",
-              lantern: "interior_lantern",
-            };
-            this.drawSpriteOrFallback(spriteMap[blockType], px, py, "#854d0e");
-          } else if (blockType === "magic_grass") {
-            this.drawNaturalGround(px, py, x, y, cell, blockType);
-            this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
-          } else if (
-            blockType === "ore_coal" ||
-            blockType === "ore_iron" ||
-            blockType === "ore_gold"
-          ) {
-            this.drawSpriteOrFallback(blockType, px, py, "#475569");
           } else {
-            this.drawNaturalGround(px, py, x, y, cell, blockType);
-            this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
+            this.drawBridgeTile(px, py, x, y, world);
+          }
+        } else {
+          if (colInfo.isWaterSurface) {
+            const waterPy = y * TILE_SIZE - cell.waterLevel * HEIGHT_STEP;
+            this.drawWaterTile(px, waterPy, x, y, cell, world, timeMs);
+          }
+          if (colInfo.topZ < 0) {
+            this.ctx.fillStyle = "#1c1917";
+            this.ctx.fillRect(px, py, TILE_SIZE + 0.75, TILE_SIZE + 0.75);
+          } else {
+            const blockType = colInfo.topBlock
+              ? colInfo.topBlock.type
+              : cell.surfaceMaterial;
+            this.drawColumnTopFace(
+              px,
+              py,
+              x,
+              y,
+              effCurZ,
+              colInfo.topZ,
+              blockType,
+              colInfo.topBlock,
+              cell,
+              world,
+            );
           }
         }
 
@@ -271,33 +290,21 @@ export class RendererV2 {
 
         // B. Exposed Vertical East Side Face (if east neighbor is lower)
         const eCell = world.getTerrainCell(x + 1, y);
-        const eZ = eCell
-          ? eCell.waterLevel > 0
-            ? eCell.waterLevel
-            : eCell.height
-          : effCurZ;
+        const eZ = this.getVisualZAt(x + 1, y, world, effCurZ);
         if (effCurZ > eZ) {
           this.drawEastSideFace(px, py, x, y, effCurZ, eZ, cell, eCell, world);
         }
 
         // C. Exposed Vertical West Side Face (sunlit left highlight edge)
         const wCell = world.getTerrainCell(x - 1, y);
-        const wZ = wCell
-          ? wCell.waterLevel > 0
-            ? wCell.waterLevel
-            : wCell.height
-          : effCurZ;
+        const wZ = this.getVisualZAt(x - 1, y, world, effCurZ);
         if (effCurZ > wZ) {
           this.drawWestSideFace(px, py, x, y, effCurZ, wZ, cell, wCell, world);
         }
 
         // D. Exposed Vertical South Side Face (connecting down to south neighbor)
         const sCell = world.getTerrainCell(x, y + 1);
-        const sZ = sCell
-          ? sCell.waterLevel > 0
-            ? sCell.waterLevel
-            : sCell.height
-          : effCurZ;
+        const sZ = this.getVisualZAt(x, y + 1, world, effCurZ);
         if (effCurZ > sZ) {
           const diffS = effCurZ - sZ;
           this.drawSouthSideFace(
@@ -315,16 +322,133 @@ export class RendererV2 {
           );
         }
       }
+    }
 
-      // 2. Props Anchored on Row y (Depth-Sorted with Terrain)
-      if (!debug.showUnderground) {
+    // PASS 1b: Props & Living Entities Anchored on Row y (rendered after all terrain so row y+1 never clips hair/heads)
+    if (!debug.showUnderground) {
+      for (let y = minY; y <= maxY; y++) {
         const rowProps = propsByRow.get(y);
         if (rowProps) {
           for (const prop of rowProps) {
             this.drawProp(prop);
           }
         }
+        if (entities) {
+          const zScale = 0.72;
+          for (const a of entities.animals) {
+            if (Math.floor(a.position.y) === y && a.position.x >= minX - 2 && a.position.x <= maxX + 2) {
+              const az = entities.getVisualZ(a.id, a.position.x, a.position.y, world);
+              const gz = entities.getGroundZ(a.position.x, a.position.y, world);
+              const baseZ = Math.min(az, gz);
+              const sx = a.position.x * TILE_SIZE;
+              const groundSy = a.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
+              (a.anim as any).fallOffsetPx = Math.max(0, (az - gz) * HEIGHT_STEP);
+              entities.lifeformRenderer.renderEntity(ctx, a, TILE_SIZE, false, sx, groundSy, zScale);
+            }
+          }
+          for (const npc of entities.npcs) {
+            if (Math.floor(npc.position.y) === y && npc.position.x >= minX - 2 && npc.position.x <= maxX + 2) {
+              const nz = entities.getVisualZ(npc.id, npc.position.x, npc.position.y, world);
+              const gz = entities.getGroundZ(npc.position.x, npc.position.y, world);
+              const baseZ = Math.min(nz, gz);
+              const sx = npc.position.x * TILE_SIZE;
+              const groundSy = npc.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
+              (npc.anim as any).fallOffsetPx = Math.max(0, (nz - gz) * HEIGHT_STEP);
+              entities.lifeformRenderer.renderEntity(ctx, npc, TILE_SIZE, false, sx, groundSy, zScale);
+            }
+          }
+          for (const en of entities.enemies) {
+            if (Math.floor(en.y) === y && en.x >= minX - 2 && en.x <= maxX + 2) {
+              const ez = entities.getVisualZ(en.id, en.x, en.y, world);
+              const gz = entities.getGroundZ(en.x, en.y, world);
+              const baseZ = Math.min(ez, gz);
+              const esx = en.x * TILE_SIZE;
+              const groundSy = en.y * TILE_SIZE - baseZ * HEIGHT_STEP;
+              const esy = en.y * TILE_SIZE - ez * HEIGHT_STEP;
+              const airDiff = Math.max(0, ez - gz);
+              const eShadowScale = Math.max(0.65, 1.0 - airDiff * 0.25);
+              entities.lifeformRenderer.renderShadow(ctx, esx, groundSy, 8 * zScale * eShadowScale, 3.2 * zScale * eShadowScale);
+              const { spec } = getEnemyAnimSpec(en);
+              const eImg = this.assets.getStrip(spec.stripKey);
+              if (eImg && eImg.width > 0) {
+                const fw = Math.floor(eImg.width / spec.totalFrames);
+                const fh = eImg.height;
+                const fIdx = en.frame % spec.totalFrames;
+                ctx.save();
+                if (en.state === 'DEAD') ctx.globalAlpha = Math.max(0.15, en.deathTimer / 1.2);
+                if (en.hurtTimer > 0) ctx.filter = 'brightness(2.0)';
+                ctx.translate(esx, esy);
+                if (en.facing === 'LEFT') ctx.scale(-1, 1);
+                const eScale = 1.65;
+                ctx.drawImage(eImg, fIdx * fw, 0, fw, fh, (-fw * eScale) / 2, -fh * eScale * 0.625, fw * eScale, fh * eScale);
+                ctx.restore();
+              }
+            }
+          }
+          for (const rp of entities.remotePlayers.values()) {
+            if (Math.floor(rp.y) === y) {
+              const gz = entities.getGroundZ(rp.entity.position.x, rp.entity.position.y, world);
+              const baseZ = Math.min(rp.z, gz);
+              const rpx = rp.entity.position.x * TILE_SIZE;
+              const groundSy = rp.entity.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
+              (rp.entity.anim as any).fallOffsetPx = Math.max(0, (rp.z - gz) * HEIGHT_STEP);
+              entities.lifeformRenderer.renderEntity(ctx, rp.entity, TILE_SIZE, false, rpx, groundSy, zScale);
+            }
+          }
+          const pe = entities.playerEntity;
+          if (Math.floor(pe.position.y) === y) {
+            const pz = entities.getVisualZ(pe.id, pe.position.x, pe.position.y, world);
+            const gz = entities.getGroundZ(pe.position.x, pe.position.y, world);
+            const baseZ = Math.min(pz, gz);
+            const sx = pe.position.x * TILE_SIZE;
+            const groundSy = pe.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
+            (pe.anim as any).fallOffsetPx = Math.max(0, (pz - gz) * HEIGHT_STEP);
+            entities.lifeformRenderer.renderEntity(ctx, pe, TILE_SIZE, false, sx, groundSy, zScale);
+          }
+        }
       }
+    }
+
+    // Floating heart particles, VFX dust/glints, & ambient birds
+    if (entities && !debug.showUnderground) {
+      for (const v of entities.vfx) {
+        const vImg = this.assets.getStrip(v.stripId);
+        if (vImg && vImg.width > 0) {
+          const fw = Math.floor(vImg.width / v.totalFrames);
+          const fh = vImg.height;
+          const vx = v.x * TILE_SIZE;
+          const vy = v.y * TILE_SIZE - v.z * HEIGHT_STEP;
+          ctx.drawImage(vImg, v.frame * fw, 0, fw, fh, vx - (fw * v.scale) / 2, vy - (fh * v.scale) / 2, fw * v.scale, fh * v.scale);
+        }
+      }
+      for (const b of entities.birds) {
+        const bImg = this.assets.getStrip('animal_bird');
+        if (bImg && bImg.width > 0) {
+          const fw = Math.floor(bImg.width / 4);
+          const fh = bImg.height;
+          const bz = entities.getGroundZ(b.x, b.y, world);
+          const bx = b.x * TILE_SIZE;
+          const groundY = b.y * TILE_SIZE - bz * HEIGHT_STEP;
+          const by = groundY - 34;
+          const viewTop = cam.y - this.canvas.height / (2 * cam.zoom);
+          if (by + fh >= viewTop) {
+            ctx.fillStyle = 'rgba(0,0,0,0.12)';
+            ctx.beginPath();
+            ctx.ellipse(bx, groundY, 4.5, 2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.save();
+            ctx.translate(bx, by);
+            if (b.vx > 0) ctx.scale(-1, 1);
+            ctx.drawImage(bImg, b.frame * fw, 0, fw, fh, -fw, -fh, fw * 2, fh * 2);
+            ctx.restore();
+          }
+        }
+      }
+      const elevatedParticles = entities.particles.map((pt) => {
+        const pz = entities.getGroundZ(pt.x, pt.y, world);
+        return { ...pt, y: pt.y - (pz * HEIGHT_STEP) / TILE_SIZE };
+      });
+      entities.lifeformRenderer.renderParticles(ctx, elevatedParticles, TILE_SIZE);
     }
     ctx.restore();
 
@@ -353,10 +477,130 @@ export class RendererV2 {
     // PASS 4: HOVER / PLACEMENT PREVIEW
     // ==========================================
     if (hover) {
-      this.drawPlacementPreview(hover, selectedBlock);
+      this.drawPlacementPreview(hover, selectedBlock, isBuildMode);
     }
 
     ctx.restore();
+  }
+
+  private drawColumnTopFace(
+    px: number,
+    py: number,
+    x: number,
+    y: number,
+    effCurZ: number,
+    topZ: number,
+    blockType: BlockType,
+    topBlock: BlockRecord | undefined,
+    cell: TerrainCell,
+    world: WorldV2,
+  ): void {
+    const isPlayerBlock = topBlock?.source === "player";
+
+    if (blockType === "dirt_path") {
+      this.drawNaturalGround(px, py, x, y, cell, "grass");
+      this.drawAutotiledDirtPath(px, py, x, y, world);
+    } else if (blockType === "bridge") {
+      this.drawBridgeTile(px, py, x, y, world);
+    } else if (blockType === "pier") {
+      this.drawSpriteOrFallback("pier_wood", px, py, "#854d0e");
+    } else if (blockType === "tilled_soil" || blockType === "wheat_crop") {
+      this.drawFarmlandSoil(px, py, x, y, blockType === "wheat_crop");
+    } else if (blockType === "sand") {
+      this.drawNaturalGround(px, py, x, y, cell, blockType);
+      if (!isPlayerBlock) {
+        this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
+      }
+    } else if (blockType === "stone") {
+      if (isPlayerBlock) {
+        this.drawSpriteOrFallback("stone_tile_01", px, py, "#8d959d");
+      } else {
+        this.drawNaturalGround(px, py, x, y, cell, blockType);
+        this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
+      }
+    } else if (blockType === "dirt") {
+      this.drawSpriteOrFallback("dirt_block_tile", px, py, "#784826");
+    } else if (blockType === "mud") {
+      this.drawNaturalGround(px, py, x, y, cell, blockType);
+      this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
+    } else if (blockType === "snow") {
+      this.drawSeamlessSlice("top_snow", x, y, px, py, "#e2e8f0");
+    } else if (blockType === "water_bed") {
+      this.drawSpriteOrFallback("water_tile_01", px, py, "#1e40af");
+    } else if (blockType === "cobble_road") {
+      this.drawSpriteOrFallback(BLOCK_TEXTURE_MAP.cobble_road!.top, px, py, "#94a3b8");
+    } else if (blockType === "wood_floor") {
+      this.drawSpriteOrFallback(BLOCK_TEXTURE_MAP.wood_floor!.top, px, py, "#b4783e");
+    } else if (blockType === "stone_floor") {
+      this.drawSpriteOrFallback(BLOCK_TEXTURE_MAP.stone_floor!.top, px, py, "#cbd5e1");
+    } else if (
+      blockType === "wood_wall" ||
+      blockType === "stone_wall" ||
+      blockType === "plaster_wall" ||
+      blockType === "brick_wall" ||
+      blockType === "window_wall" ||
+      blockType === "door_closed" ||
+      blockType === "door_open"
+    ) {
+      this.drawConnectedWall(px, py, x, y, topZ, blockType, world);
+    } else if (blockType === "roof_tile") {
+      this.drawSpriteOrFallback("roof_terracotta", px, py, "#b91c1c");
+    } else if (blockType === "fence") {
+      const under = world.blockMap.getBlock(x, y, topZ - 1);
+      if (under?.type === "stone_floor" || under?.type === "stone") {
+        this.drawSpriteOrFallback("stone_floor_tile", px, py, "#cbd5e1");
+      } else if (under?.type === "wood_floor" || under?.type === "bridge" || under?.type === "pier") {
+        this.drawSpriteOrFallback("wood_floor_tile", px, py, "#b4783e");
+      } else {
+        this.drawNaturalGround(px, py, x, y, cell, "grass");
+      }
+      this.drawConnectedFence(px, py, x, y, topZ, world);
+    } else if (blockType === "carpet") {
+      this.drawConnectedCarpet(px, py, x, y, topZ, world);
+    } else if (
+      blockType === "bed" ||
+      blockType === "table" ||
+      blockType === "chair" ||
+      blockType === "bookshelf" ||
+      blockType === "chest" ||
+      blockType === "workbench" ||
+      blockType === "potted_plant" ||
+      blockType === "lantern"
+    ) {
+      const under = world.blockMap.getBlock(x, y, topZ - 1);
+      if (under?.type === "stone_floor" || under?.type === "stone") {
+        this.drawSpriteOrFallback("stone_floor_tile", px, py, "#cbd5e1");
+      } else if (under?.type === "wood_floor") {
+        this.drawSpriteOrFallback("wood_floor_tile", px, py, "#b4783e");
+      } else {
+        this.drawNaturalGround(px, py, x, y, cell, "grass");
+      }
+      const spriteMap: Record<string, string> = {
+        bed: "interior_bed",
+        table: "interior_table",
+        chair: "interior_chair",
+        bookshelf: "interior_bookshelf",
+        chest: "interior_chest",
+        workbench: "interior_workbench",
+        potted_plant: "interior_plant",
+        lantern: "interior_lantern",
+      };
+      this.drawSpriteOrFallback(spriteMap[blockType], px, py, "#854d0e");
+    } else if (blockType === "magic_grass") {
+      this.drawNaturalGround(px, py, x, y, cell, blockType);
+      this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
+    } else if (
+      blockType === "ore_coal" ||
+      blockType === "ore_iron" ||
+      blockType === "ore_gold"
+    ) {
+      this.drawSpriteOrFallback(blockType, px, py, "#475569");
+    } else {
+      this.drawNaturalGround(px, py, x, y, cell, blockType);
+      if (!isPlayerBlock && effCurZ === cell.height) {
+        this.drawBiomeTransitionEdges(px, py, x, y, cell, world);
+      }
+    }
   }
 
   // ----------------------------------------------------
@@ -499,50 +743,26 @@ export class RendererV2 {
       ctx.fillRect(sx, sy, 10, 2);
     }
 
-    // Smooth shallow turquoise glow + soft foam shoreline along land edges
+    // Smooth shallow turquoise glow + subtle pixel foam shoreline along land edges
     const drawShore = (side: "n" | "s" | "w" | "e") => {
-      ctx.fillStyle = "rgba(125, 211, 252, 0.55)";
-      ctx.beginPath();
+      ctx.fillStyle = "rgba(125, 211, 252, 0.36)";
       if (side === "n") {
-        for (let bx = 0; bx < TILE_SIZE; bx += 8) {
-          ctx.moveTo(px + bx + 4, py);
-          ctx.arc(px + bx + 4, py, 5.5, 0, Math.PI);
-        }
+        ctx.fillRect(px, py, TILE_SIZE, 3);
+        ctx.fillStyle = "rgba(240, 249, 255, 0.45)";
+        for (let bx = 2; bx < TILE_SIZE - 2; bx += 8) ctx.fillRect(px + bx, py, 4, 1);
       } else if (side === "s") {
-        for (let bx = 0; bx < TILE_SIZE; bx += 8) {
-          ctx.moveTo(px + bx + 4, py + TILE_SIZE);
-          ctx.arc(px + bx + 4, py + TILE_SIZE, 5.5, Math.PI, 0);
-        }
+        ctx.fillRect(px, py + TILE_SIZE - 3, TILE_SIZE, 3);
+        ctx.fillStyle = "rgba(240, 249, 255, 0.45)";
+        for (let bx = 2; bx < TILE_SIZE - 2; bx += 8) ctx.fillRect(px + bx, py + TILE_SIZE - 1, 4, 1);
       } else if (side === "w") {
-        for (let by = 0; by < TILE_SIZE; by += 8) {
-          ctx.moveTo(px, py + by + 4);
-          ctx.arc(px, py + by + 4, 5.5, -Math.PI / 2, Math.PI / 2);
-        }
+        ctx.fillRect(px, py, 3, TILE_SIZE);
+        ctx.fillStyle = "rgba(240, 249, 255, 0.45)";
+        for (let by = 2; by < TILE_SIZE - 2; by += 8) ctx.fillRect(px, py + by, 1, 4);
       } else {
-        for (let by = 0; by < TILE_SIZE; by += 8) {
-          ctx.moveTo(px + TILE_SIZE, py + by + 4);
-          ctx.arc(px + TILE_SIZE, py + by + 4, 5.5, Math.PI / 2, Math.PI * 1.5);
-        }
+        ctx.fillRect(px + TILE_SIZE - 3, py, 3, TILE_SIZE);
+        ctx.fillStyle = "rgba(240, 249, 255, 0.45)";
+        for (let by = 2; by < TILE_SIZE - 2; by += 8) ctx.fillRect(px + TILE_SIZE - 1, py + by, 1, 4);
       }
-      ctx.fill();
-
-      ctx.strokeStyle = "rgba(240, 249, 255, 0.72)";
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      if (side === "n") {
-        for (let bx = 0; bx < TILE_SIZE; bx += 8)
-          ctx.arc(px + bx + 4, py, 3.5, 0, Math.PI);
-      } else if (side === "s") {
-        for (let bx = 0; bx < TILE_SIZE; bx += 8)
-          ctx.arc(px + bx + 4, py + TILE_SIZE, 3.5, Math.PI, 0);
-      } else if (side === "w") {
-        for (let by = 0; by < TILE_SIZE; by += 8)
-          ctx.arc(px, py + by + 4, 3.5, -Math.PI / 2, Math.PI / 2);
-      } else {
-        for (let by = 0; by < TILE_SIZE; by += 8)
-          ctx.arc(px + TILE_SIZE, py + by + 4, 3.5, Math.PI / 2, Math.PI * 1.5);
-      }
-      ctx.stroke();
     };
 
     if (isLand(n)) drawShore("n");
@@ -707,12 +927,15 @@ export class RendererV2 {
       if (dc) ctx.drawImage(dc, px + 6, py + 6, 18, 18);
     }
 
-    // Subtle elevation-based atmospheric depth (uniform per height tier, never per-tile)
+    // Clear elevation-based atmospheric depth so upper plateaus stand out from lower ground
     if (cell.height <= 3) {
-      ctx.fillStyle = "rgba(10, 25, 45, 0.06)";
+      ctx.fillStyle = "rgba(8, 18, 32, 0.14)";
       ctx.fillRect(px - 0.5, py - 0.5, TILE_SIZE + 1, TILE_SIZE + 1);
     } else if (cell.height >= 8) {
-      ctx.fillStyle = "rgba(255, 252, 235, 0.07)";
+      ctx.fillStyle = "rgba(255, 252, 235, 0.09)";
+      ctx.fillRect(px - 0.5, py - 0.5, TILE_SIZE + 1, TILE_SIZE + 1);
+    } else if (cell.height >= 5) {
+      ctx.fillStyle = "rgba(255, 252, 235, 0.04)";
       ctx.fillRect(px - 0.5, py - 0.5, TILE_SIZE + 1, TILE_SIZE + 1);
     }
   }
@@ -885,14 +1108,32 @@ export class RendererV2 {
       ctx.fill();
     }
 
-    // Dense golden wheat stalks matching reference image
-    for (let wx = 3; wx < TILE_SIZE; wx += 6) {
-      ctx.fillStyle = "#ca8a04";
-      ctx.fillRect(px + wx, py + 4, 2.5, TILE_SIZE - 6);
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(px + wx - 1, py + 2, 4.5, 5);
-      ctx.fillStyle = "#fef08a";
-      ctx.fillRect(px + wx, py + 1, 2.5, 2.5);
+    // 3. Optional crop sprite ONLY when blockType === 'wheat_crop' (11 crop types from CropGenerator)
+    if (hasCrop) {
+      const cropTypes = [
+        'crop_carrot',
+        'crop_wheat',
+        'crop_potato',
+        'crop_pumpkin',
+        'crop_cabbage',
+        'crop_cauliflower',
+        'crop_kale',
+        'crop_parsnip',
+        'crop_radish',
+        'crop_beetroot',
+        'crop_sunflower',
+      ];
+      const plotHash = Math.abs(Math.floor(x / 5) * 73856093 ^ Math.floor(y / 5) * 19349663);
+      const cropKey = cropTypes[plotHash % cropTypes.length];
+      const cropImg = this.assets.getStrip(cropKey) || this.assets.getVariantCanvas('wheat_crop_sprite');
+      if (cropImg && cropImg.width > 0) {
+        const cScale = (TILE_SIZE / 16) * 1.15;
+        const cw = Math.round(cropImg.width * cScale);
+        const ch = Math.round(cropImg.height * cScale);
+        const cx = Math.round(px + (TILE_SIZE - cw) / 2);
+        const cy = Math.round(py + TILE_SIZE * 0.90 - ch);
+        ctx.drawImage(cropImg, cx, cy, cw, ch);
+      }
     }
   }
 
@@ -1244,18 +1485,8 @@ export class RendererV2 {
     else if (cell.biome === "crystal_grove") theme = "crystal";
     else if (cell.biome === "mountain_ridge") theme = "mountain";
 
-    const wCell = world.getTerrainCell(x - 1, y);
-    const wZ = wCell
-      ? wCell.waterLevel > 0
-        ? wCell.waterLevel
-        : wCell.height
-      : effCurZ;
-    const eCell = world.getTerrainCell(x + 1, y);
-    const eZ = eCell
-      ? eCell.waterLevel > 0
-        ? eCell.waterLevel
-        : eCell.height
-      : effCurZ;
+    const wZ = this.getVisualZAt(x - 1, y, world, effCurZ);
+    const eZ = this.getVisualZAt(x + 1, y, world, effCurZ);
 
     // Fallback Sunnyside cliff crop if rock_cliff isn't loaded
     const fallbackKey =
@@ -1271,29 +1502,81 @@ export class RendererV2 {
                 ? "cliff_face_mountain"
                 : "cliff_face_center";
 
+    const sideBlockSpriteMap: Partial<Record<BlockType, string>> = {
+      wood_wall: "wood_wall_texture",
+      stone_wall: "stone_wall_tile",
+      plaster_wall: "plaster_wall_tile",
+      brick_wall: "brick_wall_tile",
+      window_wall: "window_wall_tile",
+      door_closed: "door_closed_tile",
+      door_open: "door_open_tile",
+      wood_floor: "wood_floor_tile",
+      stone_floor: "stone_floor_tile",
+      cobble_road: "stone_tile_01",
+      roof_tile: "roof_terracotta",
+      stone: "stone_tile_01",
+      dirt: "dirt_block_tile",
+      sand: "sand_tile_01",
+      snow: "snow_cliff",
+      pier: "pier_wood",
+      bridge: "wood_floor_tile",
+    };
+
     for (let k = 0; k < diffS; k++) {
       const lvlY = faceY + k * HEIGHT_STEP;
       const lvlH = HEIGHT_STEP;
+      const bz = effCurZ - 1 - k;
+      const lvlBlock = bz >= 0 ? world.blockMap.getBlock(x, y, bz) : undefined;
+      const useBlockFace = Boolean(
+        lvlBlock &&
+        (lvlBlock.source === "player" ||
+          lvlBlock.type === "wood_wall" ||
+          lvlBlock.type === "stone_wall" ||
+          lvlBlock.type === "plaster_wall" ||
+          lvlBlock.type === "brick_wall" ||
+          lvlBlock.type === "window_wall" ||
+          lvlBlock.type === "door_closed" ||
+          lvlBlock.type === "door_open" ||
+          lvlBlock.type === "wood_floor" ||
+          lvlBlock.type === "stone_floor" ||
+          lvlBlock.type === "roof_tile"),
+      );
 
-      const strataRow = k === 0 ? 0 : k === diffS - 1 && diffS > 1 ? 2 : 1;
-      const strataCol = Math.abs((x * 7 + k * 3) % 4);
-      const rockCanvas =
-        this.assets.getVariantCanvas(
-          `rock_cliff_${theme}_r${strataRow}_c${strataCol}`,
-        ) || this.assets.getVariantCanvas(fallbackKey);
-
-      if (rockCanvas) {
-        ctx.drawImage(rockCanvas, 0, 0, 32, 32, faceX, lvlY, faceW, lvlH);
+      if (useBlockFace && lvlBlock) {
+        const spriteKey = BLOCK_TEXTURE_MAP[lvlBlock.type]?.side;
+        const sideCanvas = spriteKey
+          ? this.assets.getVariantCanvas(spriteKey)
+          : undefined;
+        if (sideCanvas) {
+          ctx.drawImage(sideCanvas, 0, 0, 32, 32, faceX, lvlY, faceW, lvlH);
+        } else {
+          const def = BLOCK_DEFS[lvlBlock.type];
+          ctx.fillStyle = def?.sideColorFallback ?? "#6e4324";
+          ctx.fillRect(faceX, lvlY, faceW, lvlH);
+        }
+        ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+        ctx.fillRect(faceX, lvlY, faceW, lvlH);
       } else {
-        ctx.fillStyle = "#6e4324";
-        ctx.fillRect(faceX, lvlY, faceW, lvlH);
-      }
+        const strataRow = k === 0 ? 0 : k === diffS - 1 && diffS > 1 ? 2 : 1;
+        const strataCol = Math.abs((x * 7 + k * 3) % 4);
+        const rockCanvas =
+          this.assets.getVariantCanvas(
+            `rock_cliff_${theme}_r${strataRow}_c${strataCol}`,
+          ) || this.assets.getVariantCanvas(fallbackKey);
 
-      // Continuous vertical depth darkening down the cliff wall
-      const depthDark = Math.min(0.32, (k / Math.max(1, diffS)) * 0.25);
-      if (depthDark > 0) {
-        ctx.fillStyle = `rgba(8, 6, 12, ${depthDark.toFixed(2)})`;
-        ctx.fillRect(faceX, lvlY, faceW, lvlH);
+        if (rockCanvas) {
+          ctx.drawImage(rockCanvas, 0, 0, 32, 32, faceX, lvlY, faceW, lvlH);
+        } else {
+          ctx.fillStyle = "#6e4324";
+          ctx.fillRect(faceX, lvlY, faceW, lvlH);
+        }
+
+        // Continuous vertical depth darkening down the cliff wall
+        const depthDark = Math.min(0.32, (k / Math.max(1, diffS)) * 0.25);
+        if (depthDark > 0) {
+          ctx.fillStyle = `rgba(8, 6, 12, ${depthDark.toFixed(2)})`;
+          ctx.fillRect(faceX, lvlY, faceW, lvlH);
+        }
       }
 
       // Soft outer corner highlights (west) / shadows (east)
@@ -1307,30 +1590,9 @@ export class RendererV2 {
       }
     }
 
-    // Lush Turf / Sand Overhang Lip at top of cliff (Stardew Valley style)
-    const lipColors: Record<string, [string, string]> = {
-      standard: ["#4b9e32", "#265c18"],
-      autumn: ["#7d9e24", "#4a5f10"],
-      swamp: ["#2b4f38", "#14291c"],
-      desert: ["#d69745", "#8c5a1f"],
-      crystal: ["#7e3bd6", "#42177d"],
-      mountain: ["#78818f", "#3f454f"],
-    };
-    const [lipTop, lipShade] = lipColors[theme] ?? lipColors.standard;
-    ctx.fillStyle = lipShade;
-    ctx.beginPath();
-    for (let bx = 0; bx < TILE_SIZE; bx += 8) {
-      ctx.moveTo(faceX + bx + 4, faceY + 1);
-      ctx.arc(faceX + bx + 4, faceY + 1, 4.5, 0, Math.PI);
-    }
-    ctx.fill();
-    ctx.fillStyle = lipTop;
-    ctx.beginPath();
-    for (let bx = 0; bx < TILE_SIZE; bx += 8) {
-      ctx.moveTo(faceX + bx + 4, faceY - 1);
-      ctx.arc(faceX + bx + 4, faceY - 1, 4, 0, Math.PI);
-    }
-    ctx.fill();
+    // Clean natural under-edge ambient shadow where top surface meets rock cliff
+    ctx.fillStyle = "rgba(12, 8, 6, 0.34)";
+    ctx.fillRect(faceX, faceY, faceW, 2);
 
     // Base contact drop shadow cast onto lower ground
     const shadowH = Math.min(14, Math.max(6, diffS * 4 + 3));
@@ -1400,15 +1662,14 @@ export class RendererV2 {
       ctx.fillRect(faceX, faceY + faceH * 0.55, faceW, faceH * 0.35);
     }
 
-    // Plunge pool mist & foam splash at bottom
-    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
-    ctx.beginPath();
-    for (let bx = 2; bx < TILE_SIZE - 2; bx += 7) {
-      ctx.arc(faceX + bx + 3, faceY + faceH - 1, 4.5, 0, Math.PI * 2);
-    }
-    ctx.fill();
+    // Plunge pool mist & pixel foam splash at bottom
     ctx.fillStyle = "rgba(186, 230, 253, 0.55)";
-    ctx.fillRect(faceX - 2, faceY + faceH - 2, faceW + 4, 6);
+    ctx.fillRect(faceX - 1, faceY + faceH - 3, faceW + 2, 5);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+    for (let bx = 2; bx < TILE_SIZE - 4; bx += 6) {
+      ctx.fillRect(faceX + bx, faceY + faceH - 3, 4, 3);
+      ctx.fillRect(faceX + bx + 1, faceY + faceH - 5, 2, 2);
+    }
   }
 
   private drawCliffStairs(
@@ -1464,22 +1725,20 @@ export class RendererV2 {
       return;
     }
 
-    // 1. 3D Rocky East Cliff Bevel (facing away from top-left sun)
-    ctx.fillStyle = "#4a3525";
-    ctx.fillRect(px + TILE_SIZE - 5, py, 5, TILE_SIZE + 0.5);
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-    ctx.fillRect(px + TILE_SIZE - 2, py, 2, TILE_SIZE + 0.5);
+    // 1. Crisp 3D East Cliff Rim (separates upper plateau from lower East ground)
+    ctx.fillStyle = "rgba(38, 24, 14, 0.72)";
+    ctx.fillRect(px + TILE_SIZE - 3, py, 3, TILE_SIZE + 0.5);
 
     // 2. Deep directional drop shadow cast onto the lower East ground (sun from North-West)
-    const shadowW = Math.min(24, Math.max(8, diffE * 7));
+    const shadowW = Math.min(26, Math.max(10, diffE * 8));
     const shadowGrad = ctx.createLinearGradient(
       px + TILE_SIZE,
       py + diffE * HEIGHT_STEP,
       px + TILE_SIZE + shadowW,
       py + diffE * HEIGHT_STEP,
     );
-    shadowGrad.addColorStop(0, "rgba(0, 0, 0, 0.45)");
-    shadowGrad.addColorStop(0.5, "rgba(0, 0, 0, 0.18)");
+    shadowGrad.addColorStop(0, "rgba(0, 0, 0, 0.48)");
+    shadowGrad.addColorStop(0.5, "rgba(0, 0, 0, 0.20)");
     shadowGrad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
     ctx.fillStyle = shadowGrad;
     ctx.fillRect(
@@ -1514,11 +1773,11 @@ export class RendererV2 {
       return;
     }
 
-    // 1. 3D Sunlit West Cliff Bevel (struck by top-left sun)
-    ctx.fillStyle = "#7c5c43";
-    ctx.fillRect(px, py, 4, TILE_SIZE + 0.5);
-    ctx.fillStyle = "rgba(255, 250, 225, 0.32)";
-    ctx.fillRect(px, py, 2, TILE_SIZE + 0.5);
+    // 1. Crisp sunlit West Cliff Rim (separates upper plateau from lower West ground)
+    ctx.fillStyle = "rgba(92, 66, 44, 0.65)";
+    ctx.fillRect(px, py, 3, TILE_SIZE + 0.5);
+    ctx.fillStyle = "rgba(255, 250, 225, 0.35)";
+    ctx.fillRect(px, py, 1.5, TILE_SIZE + 0.5);
 
     // 2. Ambient occlusion along the base where lower ground meets West cliff
     const aoW = Math.min(10, Math.max(4, diffW * 3));
@@ -1542,83 +1801,379 @@ export class RendererV2 {
     const px = prop.x * TILE_SIZE;
     const py = prop.y * TILE_SIZE - prop.z * HEIGHT_STEP;
 
-    const scale = TILE_SIZE / 16;
     const drawW = (prop.w / 16) * TILE_SIZE;
     const drawH = (prop.h / 16) * TILE_SIZE;
     const drawX = px + TILE_SIZE * 0.5 - drawW * prop.anchorX;
     const drawY = py + TILE_SIZE * 0.5 - drawH * prop.anchorY;
 
-    // Concentric circular wake ripples in water for river stepping stones
+    const variantCanvas = this.assets.getVariantCanvas(prop.spriteId);
+    const crop = this.assets.getCrop(prop.spriteId);
+    const isTree = prop.type.includes("tree") || prop.type === "conifer";
+    const renderedH = isTree
+      ? variantCanvas
+        ? drawW * (variantCanvas.height / variantCanvas.width)
+        : crop
+        ? drawW * (crop.h / crop.w)
+        : drawH
+      : drawH;
+    const spriteBottomY = py + TILE_SIZE * 0.5 + renderedH * (1 - prop.anchorY);
+    const shadowCenterX = drawX + drawW * 0.5;
+
+    // Subtle pixel-art water ripples around river stepping stones
     if (prop.type === "river_stone") {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.70)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(
-        px + TILE_SIZE * 0.5,
-        py + TILE_SIZE * 0.5,
-        drawW * 0.65,
-        0,
-        Math.PI * 2,
-      );
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(186, 230, 253, 0.45)";
-      ctx.beginPath();
-      ctx.arc(
-        px + TILE_SIZE * 0.5,
-        py + TILE_SIZE * 0.5,
-        drawW * 0.95,
-        0,
-        Math.PI * 2,
-      );
-      ctx.stroke();
+      ctx.fillStyle = "rgba(224, 242, 254, 0.55)";
+      ctx.fillRect(Math.round(px + TILE_SIZE * 0.5 - drawW * 0.5), Math.round(py + TILE_SIZE * 0.5 + 3), drawW, 1);
+      ctx.fillStyle = "rgba(186, 230, 253, 0.40)";
+      ctx.fillRect(Math.round(px + TILE_SIZE * 0.5 - drawW * 0.35), Math.round(py + TILE_SIZE * 0.5 + 6), Math.round(drawW * 0.7), 1);
     }
 
-    // 1. Soft oval ground contact shadow
-    if (prop.type !== "river_stone" && prop.type !== "lily_pad") {
-      ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
-      ctx.beginPath();
-      ctx.ellipse(
-        px + TILE_SIZE * 0.5,
-        py + TILE_SIZE * 0.5,
-        drawW * 0.35,
-        drawH * 0.12,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
+    // 1. Ground contact shadow aligned precisely to each prop's actual sprite base.
+    // Skip Sunnyside sprites that already have pixel-art ground shadows baked in!
+    const noShadowTypes = new Set(["river_stone", "lily_pad", "wheat", "ruin_steps", "fence", "bush"]);
+    const bakedShadowSprites = new Set([
+      "conifer_01",
+      "conifer_02",
+      "tree_01",
+      "tree_02",
+      "tree_03",
+      "tree_04",
+      "tree_05",
+      "bush_01",
+      "bush_02",
+      "bush_03",
+      "bush_04",
+      "sunnyside_bush_plain",
+      "sunnyside_bush_berry",
+      "sunnyside_crate_stack",
+      "sunnyside_crate_double",
+      "sunnyside_crate_single",
+      "sunnyside_barrel_1",
+      "sunnyside_barrel_2",
+      "sunnyside_barrel_tools",
+      "sunnyside_well_roofed",
+      "sunnyside_well_stone",
+      "sunnyside_forge",
+      "sunnyside_anvil",
+      "sunnyside_trough",
+      "sunnyside_grave_1",
+      "sunnyside_grave_2",
+      "sunnyside_grave_3",
+      "sunnyside_dock",
+      "deco_windmill",
+      "prop_log",
+      "prop_marker_post",
+    ]);
+    if (!noShadowTypes.has(prop.type) && !bakedShadowSprites.has(prop.spriteId) && !isTree) {
+      if (prop.type === "house" || prop.spriteId === "sunnyside_statue") {
+        // Rectangular foundation drop shadow hugging wall base (no protruding oval corners)
+        const baseW = drawW * (prop.type === "house" ? 0.86 : 0.72);
+        const baseH = prop.type === "house" ? 6 : 4;
+        ctx.fillStyle = "rgba(10, 18, 13, 0.24)";
+        ctx.fillRect(Math.round(shadowCenterX - baseW * 0.5), Math.round(spriteBottomY - baseH * 0.75), Math.round(baseW), baseH);
+      } else {
+        // Account for 4px transparent bottom padding in 16x16 tileset crops like stumps
+        const bottomPadFactor = prop.type === "stump" ? 0.24 : 0.08;
+        const shadowY = spriteBottomY - renderedH * bottomPadFactor;
+        const sRx = drawW * 0.30;
+        const sRy = Math.max(3, Math.min(7, renderedH * 0.10));
+        ctx.fillStyle = "rgba(10, 18, 13, 0.24)";
+        ctx.beginPath();
+        ctx.ellipse(shadowCenterX, shadowY, sRx, sRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    const windSway = isTree
+      ? Math.sin(performance.now() * 0.0018 + prop.x * 0.7 + prop.y * 0.3) * 1.2
+      : 0;
+    const playerBehindTree =
+      isTree &&
+      this.currentPlayerPos &&
+      this.currentPlayerPos.y < prop.y + 0.3 &&
+      this.currentPlayerPos.y > prop.y - 3.6 &&
+      Math.abs(this.currentPlayerPos.x - (prop.x + 0.5)) < 1.8;
+    if (playerBehindTree) {
+      ctx.save();
+      ctx.globalAlpha = 0.45;
     }
 
     // 2. Check procedural variant canvas first
-    const variantCanvas = this.assets.getVariantCanvas(prop.spriteId);
     if (variantCanvas) {
-      ctx.drawImage(variantCanvas, drawX, drawY, drawW, drawH);
+      const vh = isTree ? drawW * (variantCanvas.height / variantCanvas.width) : drawH;
+      const vy = py + TILE_SIZE * 0.5 - vh * prop.anchorY;
+      ctx.drawImage(variantCanvas, drawX + windSway, vy, drawW, vh);
+      if (playerBehindTree) ctx.restore();
       return;
     }
 
-    // 3. Check authentic image crop
-    const crop = this.assets.getCrop(prop.spriteId);
+    // 3. Check animated strip overrides for mushrooms, campfire flames, & coracles
+    if (prop.spriteId === "sunnyside_mush_red" || prop.spriteId === "sunnyside_mush_blue") {
+      const mStrip = this.assets.getStrip(prop.spriteId === "sunnyside_mush_red" ? "mush_red_strip" : "mush_blue_strip");
+      if (mStrip && mStrip.width > 0) {
+        const fw = Math.floor(mStrip.width / 4);
+        const f = Math.floor(performance.now() / 250 + prop.x) % 4;
+        ctx.drawImage(mStrip, f * fw, 0, fw, mStrip.height, drawX, drawY, drawW, drawH);
+        return;
+      }
+    }
+
+    // 4. Check authentic image crop (with 4-frame strip animation for trees)
     if (crop) {
       const img = this.assets.getImage(crop.img);
       if (img) {
+        let sx = crop.x;
+        if (crop.img === "conifer1" || crop.img === "conifer2") {
+          const phase = Math.abs(Math.floor(prop.x * 3 + prop.y * 7));
+          const animFrame = (Math.floor(performance.now() / 250) + phase) % 4;
+          sx = animFrame * crop.w;
+        }
+        const ch = isTree ? drawW * (crop.h / crop.w) : drawH;
+        const cy = py + TILE_SIZE * 0.5 - ch * prop.anchorY;
         ctx.drawImage(
           img,
-          crop.x,
+          sx,
           crop.y,
           crop.w,
           crop.h,
-          drawX,
-          drawY,
+          drawX + windSway,
+          cy,
           drawW,
-          drawH,
+          ch,
         );
+        if (playerBehindTree) ctx.restore();
+
+        // Chimney smoke rising above houses & smithy forges (30-frame strip)
+        if (prop.type === "house" || prop.spriteId === "sunnyside_forge") {
+          const smoke = this.assets.getStrip(prop.type === "house" ? "vfx_smoke_1" : "vfx_smoke_2");
+          if (smoke && smoke.width > 0) {
+            const fw = Math.floor(smoke.width / 30);
+            const f = Math.floor(performance.now() / 75 + prop.x * 3) % 30;
+            const smX = prop.type === "house" ? px + TILE_SIZE * 1.1 : px + TILE_SIZE * 0.5;
+            const smY = cy + 6;
+            ctx.drawImage(smoke, f * fw, 0, fw, smoke.height, smX - fw, smY - smoke.height * 1.6, fw * 2, smoke.height * 2);
+          }
+        }
+        // Animated Fire over campfires & smithy forges (4-frame strip)
+        if (prop.type === "campfire" || prop.spriteId === "sunnyside_forge") {
+          const fire = this.assets.getStrip(prop.type === "campfire" ? "vfx_fire_1" : "vfx_fire_2");
+          if (fire && fire.width > 0) {
+            const fw = Math.floor(fire.width / 4);
+            const f = Math.floor(performance.now() / 100) % 4;
+            ctx.drawImage(fire, f * fw, 0, fw, fire.height, px + TILE_SIZE * 0.5 - fw, py + TILE_SIZE * 0.1 - fire.height, fw * 2, fire.height * 2);
+          }
+        }
+        // Animated Glint sparkles over crystals (6-frame strip)
+        if (prop.type === "crystal") {
+          const gl = this.assets.getStrip("vfx_glint_1");
+          if (gl && gl.width > 0) {
+            const fw = Math.floor(gl.width / 6);
+            const f = Math.floor(performance.now() / 130 + prop.x * 5 + prop.y) % 6;
+            ctx.drawImage(gl, f * fw, 0, fw, gl.height, px + TILE_SIZE * 0.5 - fw, py - gl.height, fw * 2, gl.height * 2);
+          }
+        }
+        // Animated Coracle boat near wooden docks
+        if (prop.spriteId === "sunnyside_dock") {
+          const boat = this.assets.getStrip("deco_coracle_water");
+          if (boat && boat.width > 0) {
+            const fw = Math.floor(boat.width / 4);
+            const f = Math.floor(performance.now() / 250) % 4;
+            const bob = Math.sin(performance.now() / 350 + prop.x) * 2;
+            ctx.drawImage(boat, f * fw, 0, fw, boat.height, px + TILE_SIZE * 1.3, py + TILE_SIZE * 0.6 + bob, fw * 1.6, boat.height * 1.6);
+          }
+        }
         return;
       }
+    }
+    if (playerBehindTree) ctx.restore();
+
+    // 4. Check animated / standalone Sunnyside strip assets (e.g. windmill, coracle)
+    if (prop.spriteId === "deco_windmill") {
+      const towerCrop = this.assets.getCrop("house_03");
+      const housesImg = this.assets.getImage("houses");
+      const towerW = drawW * 0.78;
+      const towerH = towerCrop ? towerW * (towerCrop.h / towerCrop.w) : drawH * 0.9;
+      const towerX = drawX + (drawW - towerW) * 0.5;
+      const towerY = spriteBottomY - towerH;
+
+      // Ground contact shadow under the windmill tower base
+      const baseW = towerW * 0.86;
+      ctx.fillStyle = "rgba(10, 18, 13, 0.24)";
+      ctx.fillRect(Math.round(shadowCenterX - baseW * 0.5), Math.round(spriteBottomY - 4), Math.round(baseW), 6);
+
+      // 1. Render the Windmill Tower Base
+      if (housesImg && towerCrop) {
+        ctx.drawImage(
+          housesImg,
+          towerCrop.x,
+          towerCrop.y,
+          towerCrop.w,
+          towerCrop.h,
+          towerX,
+          towerY,
+          towerW,
+          towerH,
+        );
+      }
+
+      // 2. Render Rotating Blade Shadow + Blades mounted on top of the tower hub
+      const bladesImg = this.assets.getStrip("deco_windmill_blades") || this.assets.getStrip("deco_windmill");
+      const bladeShadowImg = this.assets.getStrip("deco_windmill_shadow");
+      const frameCount = 9;
+      const frame = Math.floor(performance.now() / 110) % frameCount;
+      const fanSize = drawW * 0.94;
+      const fanX = towerX + towerW * 0.5 - fanSize * 0.5;
+      const fanY = towerY + towerH * 0.34 - fanSize * 0.5;
+
+      if (bladeShadowImg && bladeShadowImg.width > 0) {
+        const sfw = Math.floor(bladeShadowImg.width / frameCount);
+        ctx.drawImage(bladeShadowImg, frame * sfw, 0, sfw, bladeShadowImg.height, fanX + 6, fanY + 6, fanSize, fanSize);
+      }
+      if (bladesImg && bladesImg.width > 0) {
+        const fw = Math.floor(bladesImg.width / frameCount);
+        ctx.drawImage(bladesImg, frame * fw, 0, fw, bladesImg.height, fanX, fanY, fanSize, fanSize);
+      }
+      return;
+    }
+
+    const stripImg = this.assets.getStrip(prop.spriteId);
+    if (stripImg && stripImg.width > 0) {
+      ctx.drawImage(stripImg, 0, 0, stripImg.width, stripImg.height, drawX, drawY, drawW, drawH);
+      return;
     }
 
     // Fallback block
     ctx.fillStyle = "#15803d";
     ctx.fillRect(drawX, drawY, drawW, drawH);
+  }
+
+  private drawHumanEntity(
+    x: number,
+    y: number,
+    z: number,
+    facing: 'LEFT' | 'RIGHT',
+    animState: string,
+    animTime: number,
+    hairstyle: string,
+    name: string,
+    inWater = false
+  ): void {
+    const { ctx } = this;
+    const sx = x * TILE_SIZE;
+    const sy = y * TILE_SIZE - z * HEIGHT_STEP;
+
+    if (inWater) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 3, 12, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = 'rgba(10, 20, 15, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 10, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const animKey =
+      animState === 'RUN' ? 'run'
+      : animState === 'WALK' ? 'walk'
+      : animState === 'AXE' ? 'axe'
+      : animState === 'MINING' ? 'mining'
+      : animState === 'DIG' ? 'dig'
+      : animState === 'ATTACK' ? 'attack'
+      : 'idle';
+
+    const frameCounts: Record<string, number> = {
+      idle: 9,
+      walk: 8,
+      run: 8,
+      axe: 10,
+      mining: 10,
+      dig: 13,
+      attack: 10,
+    };
+    const totalFrames = frameCounts[animKey] ?? 9;
+    const fps = animKey === 'idle' ? 7 : animKey === 'walk' ? 10 : animKey === 'run' ? 13 : 18;
+    const frameIdx = Math.floor(animTime * fps) % totalFrames;
+
+    const baseStrip = this.assets.getStrip(`human_base_${animKey}`) || this.assets.getStrip('human_base_idle');
+    const hairStrip =
+      this.assets.getStrip(`human_${hairstyle}_${animKey}`) ||
+      this.assets.getStrip(`human_${hairstyle}_idle`);
+
+    if (baseStrip && baseStrip.width > 0) {
+      const frameW = Math.floor(baseStrip.width / totalFrames);
+      const frameH = baseStrip.height;
+      const humanScale = 0.85;
+      const destW = frameW * humanScale;
+      const destH = frameH * humanScale;
+      const destX = -(frameW * 0.5) * humanScale;
+      const destY = -(frameH * 0.625) * humanScale;
+
+      ctx.save();
+      ctx.translate(sx, sy);
+      if (facing === 'LEFT') ctx.scale(-1, 1);
+      ctx.drawImage(
+        baseStrip,
+        frameIdx * frameW,
+        0,
+        frameW,
+        frameH,
+        destX,
+        destY,
+        destW,
+        destH
+      );
+      if (hairStrip && hairStrip.width > 0) {
+        const hFrameW = Math.floor(hairStrip.width / totalFrames);
+        ctx.drawImage(
+          hairStrip,
+          frameIdx * hFrameW,
+          0,
+          hFrameW,
+          hairStrip.height,
+          destX,
+          destY,
+          destW,
+          destH
+        );
+      }
+      const toolStrip = this.assets.getStrip(`human_tools_${animKey}`);
+      if (toolStrip && toolStrip.width > 0) {
+        const tFrameW = Math.floor(toolStrip.width / totalFrames);
+        ctx.drawImage(
+          toolStrip,
+          frameIdx * tFrameW,
+          0,
+          tFrameW,
+          toolStrip.height,
+          destX,
+          destY,
+          destW,
+          destH
+        );
+      }
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(sx, sy - 8, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle floating name tag
+    if (name) {
+      ctx.save();
+      ctx.font = '600 10px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillText(name, sx + 1, sy - 25);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(name, sx, sy - 26);
+      ctx.restore();
+    }
   }
 
   // ----------------------------------------------------
@@ -1783,19 +2338,50 @@ export class RendererV2 {
     }
   }
 
-  private drawPlacementPreview(hover: HoverState, blockType: BlockType): void {
+  private drawPlacementPreview(
+    hover: HoverState,
+    blockType: BlockType,
+    isBuildMode = false,
+  ): void {
     const { ctx } = this;
     const px = hover.tileX * TILE_SIZE;
-    const py = hover.tileY * TILE_SIZE - hover.targetZ * HEIGHT_STEP;
+    const topZ = isBuildMode
+      ? hover.isWaterDeck
+        ? hover.targetZ
+        : hover.targetZ + 1
+      : hover.targetZ;
+    const py = hover.tileY * TILE_SIZE - topZ * HEIGHT_STEP;
 
     ctx.save();
-    ctx.fillStyle = hover.canPlace
-      ? "rgba(74, 222, 128, 0.45)"
-      : "rgba(239, 68, 68, 0.45)";
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.strokeStyle = hover.canPlace ? "#22c55e" : "#ef4444";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+    if (isBuildMode) {
+      const def = BLOCK_DEFS[blockType];
+      const mapped = BLOCK_TEXTURE_MAP[blockType];
+      // Show subtle translucent block material preview at exact placed Z height
+      ctx.globalAlpha = hover.canPlace ? 0.52 : 0.35;
+      this.drawSpriteOrFallback(
+        mapped?.top ?? def?.topSpriteId ?? "stone_tile_01",
+        px,
+        py,
+        def?.topColorFallback ?? "#22c55e",
+      );
+      if (!hover.isWaterDeck) {
+        // Side extrusion preview down to existing surface
+        ctx.fillStyle = def?.sideDarkColorFallback ?? "rgba(15, 23, 42, 0.45)";
+        ctx.fillRect(px, py + TILE_SIZE, TILE_SIZE, HEIGHT_STEP);
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = hover.canPlace
+        ? "rgba(74, 222, 128, 0.28)"
+        : "rgba(239, 68, 68, 0.36)";
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      ctx.strokeStyle = hover.canPlace ? "#22c55e" : "#ef4444";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+    } else {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.42)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+    }
     ctx.restore();
   }
 

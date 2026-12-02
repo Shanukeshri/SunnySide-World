@@ -31,6 +31,8 @@ export type SnapshotPlayer = {
   lastProcessedInputSeq: number;
   activeHeldItem?: string | null;
   activeHotbarIndex?: number;
+  behaviorState?: string;
+  animFrame?: number;
   hopTimer?: number;
   hopOffset?: number;
   swingTimer?: number;
@@ -330,13 +332,13 @@ export class NetworkClient {
       this.isHost = isHost();
       this.roomCode = getRoomCode() || "ROOM";
 
-      // The host generates and syncs the shared deterministic world seed via WebSockets (reliable = true)
+      // The host generates and syncs a fresh random deterministic world seed via WebSockets (reliable = true)
       if (this.isHost) {
-        this.seed = Math.floor(Math.random() * 1000000);
+        this.seed = Math.floor(Math.random() * 89999999) + 10000000;
         setState("worldSeed", this.seed, true);
       } else {
         const remoteSeed = await waitForState<number>("worldSeed");
-        this.seed = remoteSeed || 123456;
+        this.seed = remoteSeed || Math.floor(Math.random() * 89999999) + 10000000;
       }
 
       this.setupPlayroomNetworking();
@@ -470,11 +472,22 @@ export class NetworkClient {
     isSprinting: boolean,
     seq: number,
     dt: number,
-    extra?: { activeHeldItem?: string | null; activeHotbarIndex?: number },
+    extra?: {
+      activeHeldItem?: string | null;
+      activeHotbarIndex?: number;
+      posX?: number;
+      posY?: number;
+      facing?: "LEFT" | "RIGHT";
+      behaviorState?: string;
+      animFrame?: number;
+    },
   ) {
     if (!this.localPlayerState) return;
 
-    const position = this.prediction.getVisualPosition();
+    const position =
+      extra?.posX !== undefined && extra?.posY !== undefined
+        ? { x: extra.posX, y: extra.posY }
+        : this.prediction.getVisualPosition();
     const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
     const direction =
       Math.abs(vx) > Math.abs(vy)
@@ -484,7 +497,7 @@ export class NetworkClient {
         : vy > 0
         ? "DOWN"
         : "UP";
-    const facing = vx < 0 ? "LEFT" : "RIGHT";
+    const facing = extra?.facing ?? (vx < 0 ? "LEFT" : "RIGHT");
     const isMoving = Math.hypot(vx, vy) > 0.01;
 
     // WebRTC First: reliable = false for fast unreliable packets
@@ -609,6 +622,8 @@ export class NetworkClient {
         lastProcessedInputSeq: pos?.seq ?? 0,
         activeHeldItem: pos?.activeHeldItem,
         activeHotbarIndex: pos?.activeHotbarIndex,
+        behaviorState: pos?.behaviorState,
+        animFrame: pos?.animFrame,
         hopTimer: pos?.hopTimer,
         hopOffset: pos?.hopOffset,
         swingTimer: pos?.swingTimer,

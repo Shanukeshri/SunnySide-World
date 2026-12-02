@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sunnyside 2D Survival & RTS — Visual Asset Atlas</title>
+    <title>Sunnyside 2D Survival & RTS</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -52,7 +52,10 @@
               <span>Single Player</span>
             </button>
 
-            <button id="btn-menu-multiplayer" class="menu-btn multiplayer-menu-btn">
+            <button
+              id="btn-menu-multiplayer"
+              class="menu-btn multiplayer-menu-btn"
+            >
               <img
                 src="/assets/ui/playercount.png"
                 alt="Multiplayer"
@@ -72,569 +75,56 @@
           </div>
         </div>
 
-        <div id="modal-multiplayer" class="menu-modal hidden" role="dialog" aria-modal="true" aria-labelledby="multiplayer-title">
+        <div
+          id="modal-multiplayer"
+          class="menu-modal hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="multiplayer-title"
+        >
           <div class="menu-modal-card">
-            <button id="btn-close-multiplayer" class="menu-modal-close" aria-label="Close multiplayer">×</button>
+            <button
+              id="btn-close-multiplayer"
+              class="menu-modal-close"
+              aria-label="Close multiplayer"
+            >
+              ×
+            </button>
             <h2 id="multiplayer-title">Play Together</h2>
-            <p>Zero-backend multiplayer via PlayroomKit & @geckos.io/snapshot-interpolation.</p>
-            <button id="btn-host-game" class="menu-btn primary-menu-btn">Host World (Playroom Lobby)</button>
-            <button id="btn-stream-game" class="menu-btn secondary-menu-btn" style="margin-top: 6px;">📱 Phone Controller Mode</button>
+            <p>
+              Zero-backend multiplayer via PlayroomKit &
+              @geckos.io/snapshot-interpolation.
+            </p>
+            <button id="btn-host-game" class="menu-btn primary-menu-btn">
+              Host World (Playroom Lobby)
+            </button>
+            <button
+              id="btn-stream-game"
+              class="menu-btn secondary-menu-btn"
+              style="margin-top: 6px"
+            >
+              📱 Phone Controller Mode
+            </button>
             <div class="menu-divider"><span>or join a friend</span></div>
             <label for="invite-code-input">Invite code</label>
-            <input id="invite-code-input" class="menu-text-input" maxlength="5" placeholder="ABCD" autocomplete="off" />
-            <p id="join-error-text" class="menu-error" role="alert"></p>
-            <button id="btn-join-game" class="menu-btn multiplayer-menu-btn">Join World</button>
-            <small style="color: #94a3b8; display: block; margin-top: 10px;">⚡ WebRTC-First + Snapshot Interpolation for jitter-free real-time syncing.</small>
-          </div>
-        </div>
-      </div>
-
-
-
-      <!-- TOP TAB BAR (Hidden for fullscreen experience) -->
-      <header class="top-tab-bar" style="display: none;">
-        <!-- Brand -->
-        <div class="brand-badge">
-          <span class="brand-icon">🎮</span>
-          <div class="brand-text">
-            <h1>Sunnyside RTS</h1>
-          </div>
-        </div>
-
-        <nav class="tab-nav">
-          <button
-            id="tab-settlement"
-            class="tab-btn active"
-            role="tab"
-            aria-selected="true"
-            aria-controls="settlement-view"
-          >
-            <span class="tab-icon">🏘️</span>
-            <span>World Generation</span>
-          </button>
-          <button
-            id="tab-game"
-            class="tab-btn"
-            role="tab"
-            aria-selected="false"
-            aria-controls="game-view"
-          >
-            <span class="tab-icon">⚔️</span>
-            <span>Game</span>
-          </button>
-          <button
-            id="tab-houses"
-            class="tab-btn"
-            role="tab"
-            aria-selected="false"
-            aria-controls="houses-view"
-            style="display: none;"
-          >
-            <span class="tab-icon">🏠</span>
-            <span>Houses</span>
-          </button>
-          <button
-            id="tab-terrain"
-            class="tab-btn"
-            role="tab"
-            aria-selected="false"
-            aria-controls="terrain-view"
-            style="display: none;"
-          >
-            <span class="tab-icon">🌍</span>
-            <span>Terrain & Biome</span>
-          </button>
-          <button
-            id="tab-assets-map"
-            class="tab-btn"
-            role="tab"
-            aria-selected="false"
-            aria-controls="assets-map-view"
-            style="display: none;"
-          >
-            <span class="tab-icon">🗺️</span>
-            <span>Assets Map</span>
-          </button>
-        </nav>
-
-        <!-- Right Controls (only shown on Atlas Map tab) -->
-        <div class="header-right" id="atlas-controls" style="display: none;">
-          <div
-            class="atlas-filter-group"
-            id="atlas-collision-filters"
-            role="group"
-            aria-label="Filter assets by collision"
-          >
-            <button
-              class="filter-pill active"
-              data-filter="all"
-              title="Show All Assets"
-            >
-              All
-            </button>
-            <button
-              class="filter-pill filter-flat"
-              data-filter="flat"
-              title="Show Flat / Walkable Tiles Only"
-            >
-              🌿 Flat
-            </button>
-            <button
-              class="filter-pill filter-collidable"
-              data-filter="collidable"
-              title="Show Collidable / Solid Tiles Only"
-            >
-              🧱 Solid
-            </button>
-          </div>
-          <div class="search-box">
-            <span class="search-icon">🔍</span>
             <input
-              type="text"
-              id="asset-search-input"
-              placeholder="Search assets..."
+              id="invite-code-input"
+              class="menu-text-input"
+              maxlength="5"
+              placeholder="ABCD"
               autocomplete="off"
             />
-            <button id="search-clear-btn" class="search-clear-btn hidden">
-              &times;
+            <p id="join-error-text" class="menu-error" role="alert"></p>
+            <button id="btn-join-game" class="menu-btn multiplayer-menu-btn">
+              Join World
             </button>
-            <div
-              id="search-results-dropdown"
-              class="search-results-dropdown hidden"
-            ></div>
-          </div>
-          <div class="zoom-controls">
-            <button id="zoom-out-btn" title="Zoom Out">−</button>
-            <span id="zoom-level-label">100%</span>
-            <button id="zoom-in-btn" title="Zoom In">+</button>
-            <button id="zoom-reset-btn" title="Reset Zoom">Reset</button>
-          </div>
-          <button
-            id="toggle-sidebar-btn"
-            class="action-btn"
-            title="Toggle Categories"
-          >
-            <span>☰ Categories</span>
-          </button>
-        </div>
-      </header>
-
-      <!-- ═══════════════════════════════════════════════ -->
-      <!-- VIEW: ASSETS MAP                                -->
-      <!-- ═══════════════════════════════════════════════ -->
-      <div id="assets-map-view" class="view-panel">
-        <!-- Phaser Canvas -->
-        <div id="game-container"></div>
-
-        <!-- Category Quick-Jump Carousel Bar -->
-        <nav class="category-jump-bar" id="category-jump-bar"></nav>
-
-        <!-- Bottom HUD Status Bar -->
-        <footer class="atlas-footer">
-          <div class="footer-left">
-            <div class="status-pill">
-              <span class="status-dot"></span>
-              <span id="hovered-asset-label"
-                >Hover any asset or scroll to explore</span
-              >
-            </div>
-          </div>
-          <div class="footer-center">
-            <span class="hint-text"
-              >📜 Scroll to Pan &bull; 🤏 Pinch / Ctrl+Scroll to Zoom &bull; ⌨️
-              WASD / Arrows to Move &bull; 🎯 Click to Inspect</span
+            <small style="color: #94a3b8; display: block; margin-top: 10px"
+              >⚡ WebRTC-First + Snapshot Interpolation for jitter-free
+              real-time syncing.</small
             >
           </div>
-          <div class="footer-right">
-            <div class="coord-badge" id="coord-badge">
-              <span>X: 0</span> &bull; <span>Y: 0</span>
-            </div>
-            <div class="count-badge" id="asset-count-badge">
-              <span>269 Assets</span>
-            </div>
-          </div>
-        </footer>
-
-        <!-- Side Category Index Panel (Collapsible) -->
-        <aside class="category-sidebar" id="category-sidebar">
-          <div class="sidebar-header">
-            <h2>Visual Categories</h2>
-            <button id="close-sidebar-btn">&times;</button>
-          </div>
-          <div class="sidebar-scroll" id="sidebar-categories-list"></div>
-        </aside>
-
-        <!-- Asset Inspector Modal -->
-        <div class="asset-inspector-modal hidden" id="asset-inspector-modal">
-          <div class="inspector-card">
-            <div class="inspector-header">
-              <div class="inspector-title-wrap">
-                <span class="category-tag" id="inspect-category"
-                  >World / Terrain</span
-                >
-                <h3 id="inspect-name">Grass Block</h3>
-              </div>
-              <button class="close-inspector-btn" id="close-inspector-btn">
-                &times;
-              </button>
-            </div>
-            <div class="inspector-body">
-              <div class="inspector-preview-box" id="inspect-preview-box"></div>
-              <div class="inspector-details">
-                <div class="detail-row">
-                  <span class="detail-label">Asset ID</span>
-                  <span class="detail-val mono" id="inspect-id"
-                    >iso_grass_block</span
-                  >
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Canvas Coordinates</span>
-                  <span class="detail-val mono" id="inspect-coords"
-                    >X: 120, Y: 480</span
-                  >
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Native Dimensions</span>
-                  <span class="detail-val mono" id="inspect-size"
-                    >48 &times; 48 px</span
-                  >
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Tile Collision</span>
-                  <span class="detail-val" id="inspect-collision-type"
-                    ><span class="badge-flat">🌿 Flat / Walkable</span></span
-                  >
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Animation Frames</span>
-                  <span class="detail-val" id="inspect-frames">1 frame</span>
-                </div>
-                <div class="detail-row full-row">
-                  <span class="detail-label">Description</span>
-                  <p class="detail-desc" id="inspect-desc">
-                    Isometric 3D-styled grass top cube block
-                  </p>
-                </div>
-                <div class="detail-row full-row">
-                  <span class="detail-label">Source File Path</span>
-                  <div class="path-copy-box">
-                    <input
-                      type="text"
-                      readonly
-                      id="inspect-path"
-                      value="Assets/..."
-                    />
-                    <button id="copy-path-btn">Copy Path</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="inspector-footer">
-              <button id="jump-to-item-btn" class="btn-primary">
-                Focus Camera on Asset
-              </button>
-            </div>
-          </div>
         </div>
       </div>
-      <!-- /assets-map-view -->
-
-      <!-- ═══════════════════════════════════════════════ -->
-      <!-- VIEW: HOUSES                                    -->
-      <!-- ═══════════════════════════════════════════════ -->
-      <div id="houses-view" class="view-panel">
-        <div class="houses-content">
-          <!-- Main preview area -->
-          <main class="houses-main">
-            <div class="house-preview-header">
-              <div>
-                <h2 id="house-title">Houses & Buildings</h2>
-                <p id="house-desc">
-                  16 house/building sprites cropped from houses.png (1536×1024).
-                  Each card shows the exact 128×128 render size with
-                  aspect-ratio preservation.
-                </p>
-              </div>
-              <div class="house-badge-row">
-                <span class="house-badge">16 Houses</span>
-                <span
-                  class="house-badge"
-                  style="
-                    background: rgba(56, 189, 248, 0.15);
-                    border-color: rgba(56, 189, 248, 0.35);
-                    color: #7dd3fc;
-                  "
-                  >128×128 Display</span
-                >
-                <span
-                  class="house-badge"
-                  style="
-                    background: rgba(16, 185, 129, 0.15);
-                    border-color: rgba(16, 185, 129, 0.35);
-                    color: #6ee7b7;
-                  "
-                  >Pixel-Perfect Crop</span
-                >
-              </div>
-            </div>
-
-            <!-- Full-sheet preview -->
-            <div class="house-canvas-wrapper">
-              <canvas id="house-canvas"></canvas>
-              <div class="house-canvas-label">
-                Full sprite sheet from <code>houses.png</code> — 1536×1024
-              </div>
-            </div>
-
-            <!-- House card grid — dynamically populated -->
-            <div id="house-card-grid" class="house-card-grid"></div>
-          </main>
-        </div>
-      </div>
-      <!-- /houses-view -->
-
-      <!-- ═══════════════════════════════════════════════ -->
-      <!-- VIEW: TERRAIN & BIOME                           -->
-      <!-- ═══════════════════════════════════════════════ -->
-      <div id="terrain-view" class="view-panel">
-        <div class="houses-content">
-          <main class="houses-main">
-            <div class="house-preview-header">
-              <div>
-                <h2>Terrain Elevation Example</h2>
-                <p>
-                  Single-layer elevation sample assembled from the real terrain
-                  tiles listed in map.txt. The preview uses only the atlas tiles
-                  already present in the map data: grass, dirt, sand, shore,
-                  water, and the elevation wall.
-                </p>
-              </div>
-              <div class="house-badge-row">
-                <span
-                  class="house-badge"
-                  style="
-                    background: rgba(16, 185, 129, 0.15);
-                    border-color: rgba(16, 185, 129, 0.35);
-                    color: #6ee7b7;
-                  "
-                  >Map-driven</span
-                >
-                <span class="house-badge">One-layer Elevation</span>
-                <span
-                  class="house-badge"
-                  style="
-                    background: rgba(56, 189, 248, 0.15);
-                    border-color: rgba(56, 189, 248, 0.35);
-                    color: #7dd3fc;
-                  "
-                  >Real Tiles</span
-                >
-              </div>
-            </div>
-            <div id="terrain-card-grid" class="house-card-grid"></div>
-          </main>
-        </div>
-      </div>
-      <!-- /terrain-view -->
-
-      <!-- ═══════════════════════════════════════════════ -->
-      <!-- VIEW: SETTLEMENT / VILLAGE GENERATOR            -->
-      <!-- ═══════════════════════════════════════════════ -->
-      <div id="settlement-view" class="view-panel active">
-        <div class="settlement-container">
-          <!-- Settlement Control Bar -->
-          <header class="settlement-toolbar">
-            <div class="settlement-toolbar-left">
-              <div class="settlement-title-box">
-                <h2>Procedural Settlement Generator</h2>
-                <p>
-                  Flat 2D plain &bull; Invisible 16×16 grid &bull; Roads
-                  generated first &bull; Distant houses &bull; Large farms
-                  &bull; Rotated shorelines
-                </p>
-              </div>
-              <div class="settlement-action-group">
-                <button id="btn-generate-settlement" class="btn-primary-action">
-                  <span class="btn-icon">🎲</span>
-                  <span>Reset / Phase 0</span>
-                </button>
-                <button id="btn-next-phase" class="btn-primary-action" style="background-color: #f59e0b; border-color: #d97706;">
-                  <span class="btn-icon">▶</span>
-                  <span>Next Phase (1/11)</span>
-                </button>
-                <div class="seed-input-group">
-                  <span class="seed-label">Seed:</span>
-                  <input
-                    type="number"
-                    id="settlement-seed-input"
-                    placeholder="Random"
-                  />
-                  <button
-                    id="btn-apply-seed"
-                    class="btn-secondary-action"
-                    title="Apply Seed"
-                  >
-                    Apply
-                  </button>
-                  <button
-                    id="btn-random-seed"
-                    class="btn-secondary-action"
-                    title="New Random Seed"
-                  >
-                    🔀
-                  </button>
-                </div>
-              </div>
-              <!-- Phase Indicator -->
-              <div style="margin-top:6px; display:flex; align-items:center; gap:8px;">
-                <span style="font-size:11px; color:#94a3b8; font-weight:500; text-transform:uppercase; letter-spacing:0.05em;">Current Phase:</span>
-                <span id="phase-indicator-label" style="font-size:13px; font-weight:600; color:#fde68a; font-family:'JetBrains Mono',monospace;">Phase 0 — Not Started</span>
-              </div>
-            </div>
-
-            <div class="settlement-toolbar-right">
-              <!-- View / Zoom Controls -->
-              <div class="zoom-controls">
-                <button id="settlement-zoom-out" title="Zoom Out">−</button>
-                <span id="settlement-zoom-label">150%</span>
-                <button id="settlement-zoom-in" title="Zoom In">+</button>
-                <button id="settlement-zoom-reset" title="Reset Zoom">
-                  Fit
-                </button>
-              </div>
-              <!-- Debug Toggles -->
-              <div class="settlement-toggles" style="display: none;">
-                <button
-                  id="toggle-grid-btn"
-                  class="toggle-btn"
-                  title="Toggle 16×16 Grid"
-                >
-                  <span># Grid</span>
-                </button>
-                <button
-                  id="toggle-clearance-btn"
-                  class="toggle-btn"
-                  title="Toggle Road Clearance Buffer"
-                >
-                  <span>🛡️ Clearance</span>
-                </button>
-                <button
-                  id="toggle-footprints-btn"
-                  class="toggle-btn"
-                  title="Toggle Collision Footprints"
-                >
-                  <span>📐 Footprints</span>
-                </button>
-              </div>
-            </div>
-          </header>
-
-          <!-- Stats & Validation Badges -->
-          <div class="settlement-stats-bar" style="display: none;">
-            <div class="settlement-stats-left">
-              <span class="settlement-badge" id="stat-seed-badge"
-                >Seed: <strong>0</strong></span
-              >
-              <span class="settlement-badge" id="stat-houses-badge"
-                >Houses: <strong>0</strong></span
-              >
-              <span class="settlement-badge" id="stat-farms-badge"
-                >Farms: <strong>0</strong></span
-              >
-              <span class="settlement-badge" id="stat-wells-badge"
-                >Wells: <strong>0</strong></span
-              >
-              <span class="settlement-badge" id="stat-trees-badge"
-                >Trees: <strong>0</strong></span
-              >
-              <span class="settlement-badge" id="stat-water-badge"
-                >Water: <strong>No</strong></span
-              >
-              <span class="settlement-badge" id="stat-decor-badge"
-                >Scatter: <strong>0</strong></span
-              >
-              <span
-                class="settlement-badge"
-                id="stat-wildlife-badge"
-                style="border-color: #34d399; color: #a7f3d0"
-                >Wildlife: <strong id="stat-wildlife-count">0</strong></span
-              >
-              <span
-                class="settlement-badge"
-                id="stat-villagers-badge"
-                style="border-color: #f59e0b; color: #fde68a"
-                >Villagers: <strong id="stat-villagers-count">0</strong></span
-              >
-            </div>
-            <div class="settlement-stats-right">
-              <span
-                class="settlement-badge status-valid"
-                id="stat-validation-badge"
-              >
-                <span class="status-dot-green"></span>
-                <span id="validation-text"
-                  >Validated: 10/10 Rules Passed (0 Road Overlaps)</span
-                >
-              </span>
-            </div>
-          </div>
-
-          <!-- Canvas Viewport with Pan & Zoom -->
-          <div class="settlement-canvas-viewport" id="settlement-viewport">
-            <div class="settlement-canvas-stage" id="settlement-stage">
-              <canvas id="settlement-canvas"></canvas>
-            </div>
-            <div class="settlement-viewport-hint">
-              <span
-                >🖱️ Drag to Pan &bull; 🖲️ Scroll to Zoom</span
-              >
-            </div>
-          </div>
-
-          <!-- Settlement Legend -->
-          <footer class="settlement-legend-bar" style="display: none;">
-            <div class="legend-items">
-              <span class="leg-item"
-                ><span class="leg-color leg-grass"></span>Grass
-                (grass_textured_01-06)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-road"></span>Dirt Path
-                (path_tile_01)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-cobble"></span>Cobblestone
-                (path_tile_02)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-water"></span>Water
-                (water_tile_01)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color" style="background: #b57b5d"></span
-                >Fences (fence_wood_*)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-farm"></span>Farms & Crops</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-house"></span>Houses (Distant)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-well"></span>Wells</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-tree"></span>Trees (Sparse)</span
-              >
-              <span class="leg-item"
-                ><span class="leg-color leg-scatter"></span>Natural
-                Scatter</span
-              >
-            </div>
-          </footer>
-        </div>
-      </div>
-      <!-- /settlement-view -->
 
       <!-- ═══════════════════════════════════════════════ -->
       <!-- VIEW: FULL SCREEN SURVIVAL SANDBOX GAME         -->
@@ -657,7 +147,11 @@
                     alt="Health"
                 /></span>
                 <div class="stat-bar-container">
-                  <div id="hud-hp-fill" class="stat-bar-fill hp-fill" style="width: 100%;"></div>
+                  <div
+                    id="hud-hp-fill"
+                    class="stat-bar-fill hp-fill"
+                    style="width: 100%"
+                  ></div>
                   <img
                     id="hud-hp-img"
                     class="pixel-stat-bar"
@@ -677,7 +171,11 @@
                     alt="Hunger"
                 /></span>
                 <div class="stat-bar-container">
-                  <div id="hud-hunger-fill" class="stat-bar-fill hunger-fill" style="width: 100%;"></div>
+                  <div
+                    id="hud-hunger-fill"
+                    class="stat-bar-fill hunger-fill"
+                    style="width: 100%"
+                  ></div>
                   <img
                     id="hud-hunger-img"
                     class="pixel-stat-bar"
@@ -697,7 +195,11 @@
                     alt="Stamina"
                 /></span>
                 <div class="stat-bar-container">
-                  <div id="hud-stamina-fill" class="stat-bar-fill stamina-fill" style="width: 100%;"></div>
+                  <div
+                    id="hud-stamina-fill"
+                    class="stat-bar-fill stamina-fill"
+                    style="width: 100%"
+                  ></div>
                   <img
                     id="hud-stamina-img"
                     class="pixel-stat-bar"
@@ -773,7 +275,7 @@
                 >
                   <img
                     id="audio-icon"
-                    src="/assets/PixelInventoryDiaryUI_FreeDemo/Icons_Demo/UI_Icon_Headphones.png"
+                    src="/assets/diary/UI_Icon_Headphones.png"
                     class="hud-icon-img"
                     alt="Sound"
                   />
@@ -785,7 +287,7 @@
                   class="hud-icon-btn"
                   title="Toggle Mobile Controls [C]"
                 >
-                  <span style="font-size: 16px; line-height: 1;">📱</span>
+                  <span style="font-size: 16px; line-height: 1">📱</span>
                   <span class="hud-key-badge">C</span>
                 </button>
 
@@ -817,13 +319,26 @@
               </div>
 
               <!-- Compact Objectives Popover (toggled by Objectives button or 'O' key) -->
-              <div class="compact-objectives-panel hidden" id="compact-objectives-panel">
+              <div
+                class="compact-objectives-panel hidden"
+                id="compact-objectives-panel"
+              >
                 <div class="compact-objectives-header">
                   <span class="obj-header-title">
-                    <img src="/assets/ui/plan alt.png" class="obj-mini-icon" alt="Quests" />
+                    <img
+                      src="/assets/ui/plan alt.png"
+                      class="obj-mini-icon"
+                      alt="Quests"
+                    />
                     Objectives
                   </span>
-                  <button id="btn-close-objectives" class="obj-close-btn" title="Close [O]">&times;</button>
+                  <button
+                    id="btn-close-objectives"
+                    class="obj-close-btn"
+                    title="Close [O]"
+                  >
+                    &times;
+                  </button>
                 </div>
                 <div class="quest-list" id="quest-list-items"></div>
               </div>
@@ -832,16 +347,34 @@
               <div class="compact-build-panel hidden" id="compact-build-panel">
                 <div class="compact-build-header">
                   <span class="build-header-title">
-                    <img src="/assets/ui/hammer.png" class="build-mini-icon" alt="Build" />
+                    <img
+                      src="/assets/ui/hammer.png"
+                      class="build-mini-icon"
+                      alt="Build"
+                    />
                     Build Mode
                   </span>
-                  <button id="btn-close-build" class="build-close-btn" title="Close [B]">&times;</button>
+                  <button
+                    id="btn-close-build"
+                    class="build-close-btn"
+                    title="Close [B]"
+                  >
+                    &times;
+                  </button>
                 </div>
                 <div class="build-category-tabs" id="build-category-tabs">
-                  <button class="build-tab-btn active" data-cat="houses">🏠 Houses</button>
-                  <button class="build-tab-btn" data-cat="farms">🌾 Farms</button>
-                  <button class="build-tab-btn" data-cat="stations">⚙️ Stations</button>
-                  <button class="build-tab-btn" data-cat="blocks">🧱 Blocks</button>
+                  <button class="build-tab-btn active" data-cat="houses">
+                    🏠 Houses
+                  </button>
+                  <button class="build-tab-btn" data-cat="farms">
+                    🌾 Farms
+                  </button>
+                  <button class="build-tab-btn" data-cat="stations">
+                    ⚙️ Stations
+                  </button>
+                  <button class="build-tab-btn" data-cat="blocks">
+                    🧱 Blocks
+                  </button>
                 </div>
                 <div class="build-items-grid" id="build-items-grid"></div>
               </div>

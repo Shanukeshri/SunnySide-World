@@ -4,13 +4,14 @@
 #loading-screen {
   position: absolute;
   top: 0; left: 0; width: 100vw; height: 100vh;
-  background-color: #1e293b;
+  background-color: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
   z-index: 99999;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  transition: opacity 1s ease-in-out, visibility 1s;
+  transition: opacity 0.6s ease-in-out, visibility 0.6s;
 }
 
 #loading-screen.hidden {

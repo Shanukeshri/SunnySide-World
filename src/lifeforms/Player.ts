@@ -42,10 +42,12 @@ export class Player extends LivingEntity {
       const nx = this.position.x + dirX * step;
       const ny = this.position.y + dirY * step;
 
-      // Update orientation
-      if (Math.abs(dirX) > Math.abs(dirY)) {
-        this.direction = dirX > 0 ? 'RIGHT' : 'LEFT';
+      // Update orientation: strictly face horizontal movement even on diagonals
+      if (Math.abs(dirX) > 0.01) {
         this.anim.flipX = dirX < 0;
+      }
+      if (Math.abs(dirX) >= Math.abs(dirY)) {
+        this.direction = dirX > 0 ? 'RIGHT' : 'LEFT';
       } else {
         this.direction = dirY > 0 ? 'DOWN' : 'UP';
       }
@@ -78,7 +80,9 @@ export class Player extends LivingEntity {
       this.updateMovement(dt, detector);
     } else {
       this.movement.isMoving = false;
-      this.anim.currentFrame = 0; // idle pose
+      if (!this.anim.action) {
+        this.anim.currentFrame = 0; // idle pose when not managed externally
+      }
     }
   }
 

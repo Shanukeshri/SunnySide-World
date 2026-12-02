@@ -86,21 +86,13 @@ export const NPC_ROLE_CONFIGS: Record<NPCRole, NPCRoleConfig> = {
   guard: {
     role: "guard",
     title: "Gareth the Village Guard",
-    compositeSheet:
-      "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Composites/guide_longhair_attack_strip10.png",
-    totalFrames: 10,
-    speed: 0.08,
     dialogue:
       "I stand vigilant day and night. Any monster or trespasser seeking to harm our people will answer to my blade!",
     hairstyle: "longhair",
   },
   guide: {
     role: "guide",
-    title: "Gareth the Village Guard",
-    compositeSheet:
-      "/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/Characters/Composites/guide_longhair_attack_strip10.png",
-    totalFrames: 10,
-    speed: 0.08,
+    title: "Alden the Village Guide",
     dialogue:
       "Stay watchful when dusk arrives. Skeletons and forest goblins prowl the wilderness beyond our gates.",
     hairstyle: "longhair",
@@ -166,6 +158,13 @@ export class NPC extends LivingEntity {
   public attackDamage: number = 8;
   public attackRange: number = 1.3;
   public onAttackHit?: (target: { id?: string | number; type: "player" | "enemy"; x: number; y: number }) => void;
+  public workspotTarget: {
+    x: number;
+    y: number;
+    faceX?: number;
+    faceY?: number;
+    action: "WORKING" | "WATERING" | "DIG";
+  } | null = null;
 
   constructor(
     id: number,
@@ -289,6 +288,8 @@ export class NPC extends LivingEntity {
       );
       if (dist <= this.attackRange) {
         this.behaviorState = "ATTACK";
+        this.anim.flipX = this.combatTarget.x < this.position.x;
+        this.direction = this.combatTarget.x >= this.position.x ? "RIGHT" : "LEFT";
         this.clearTarget();
         if (this.attackCooldown <= 0) {
           this.attackCooldown = 1.1;
@@ -310,6 +311,7 @@ export class NPC extends LivingEntity {
 
     // 2. Night Schedule: Everyone goes home and sleeps, EXCEPT the village guard!
     if (isNight && !isGuard) {
+      this.workspotTarget = null;
       const bedX = this.bedLocation?.x ?? this.homeX;
       const bedY = this.bedLocation?.y ?? this.homeY;
       const distToHome = Math.hypot(bedX - this.position.x, bedY - this.position.y);
@@ -335,6 +337,7 @@ export class NPC extends LivingEntity {
 
     // 3. Guard Night Patrol: stays awake and guards the settlement!
     if (isNight && isGuard) {
+      this.workspotTarget = null;
       this.scheduleState = "WORK";
       this.isSleeping = false;
       this.stateTimer -= dt;
@@ -348,6 +351,9 @@ export class NPC extends LivingEntity {
         if (det.isAreaWalkable(targetX, targetY, 0.2, 0.2, false, false)) {
           this.setTarget(targetX, targetY);
           this.behaviorState = "WALK";
+        } else {
+          this.clearTarget();
+          this.behaviorState = "IDLE";
         }
       }
       return;
@@ -356,55 +362,130 @@ export class NPC extends LivingEntity {
     // 4. Regular Daytime Routine
     this.stateTimer -= dt;
     if (this.stateTimer <= 0) {
-      this.stateTimer = 2.0 + Math.random() * 3.0; // Check every 2-5s
+      this.stateTimer = 2.4 + Math.random() * 3.0; // Check every 2.4-5.4s
 
       let targetX = this.homeX;
       let targetY = this.homeY;
+      this.workspotTarget = null;
 
-      if (
-        worldTime &&
-        (worldTime.timeOfDay === "Morning" ||
-          worldTime.timeOfDay === "Day" ||
-          worldTime.timeOfDay === "Sunset")
-      ) {
+      const isDaytime =
+        !worldTime ||
+        worldTime.timeOfDay === "Morning" ||
+        worldTime.timeOfDay === "Day" ||
+        worldTime.timeOfDay === "Sunset";
+
+      if (isDaytime) {
         if (this.role === "farmer" && worldManager) {
-          const farmCell = this.findNearestFarm(worldManager);
-          if (farmCell) {
-            targetX = farmCell.x;
-            targetY = farmCell.y;
+          const spot =
+            typeof worldManager.findRoleWorkspot === "function"
+              ? worldManager.findRoleWorkspot("farmer", this.position.x, this.position.y)
+              : this.findNearestFarm(worldManager);
+          if (spot) {
+            targetX = spot.x;
+            targetY = spot.y;
+            const action: "WATERING" | "DIG" = this.id % 2 === 0 ? "WATERING" : "DIG";
+            this.workspotTarget = { x: spot.x, y: spot.y, faceX: spot.faceX ?? spot.x, faceY: spot.faceY ?? spot.y, action };
             const dist = Math.hypot(this.position.x - targetX, this.position.y - targetY);
             if (dist <= 2.2) {
-              this.behaviorState = (this.id % 2 === 0 ? "WATERING" : "DIG");
+              this.behaviorState = action;
               this.stateTimer = 3.5 + Math.random() * 2.5;
-              this.direction = farmCell.x >= this.position.x ? "RIGHT" : "LEFT";
-              this.anim.flipX = farmCell.x < this.position.x;
+              const fx = spot.faceX ?? spot.x;
+              this.direction = fx >= this.position.x ? "RIGHT" : "LEFT";
+              this.anim.flipX = fx < this.position.x;
               this.clearTarget();
               return;
             }
           }
         } else if (this.role === "fisher" && worldManager) {
-          const waterCell = this.findNearestPond(worldManager);
-          if (waterCell) {
-            targetX = waterCell.x;
-            targetY = waterCell.y;
+          const spot =
+            typeof worldManager.findRoleWorkspot === "function"
+              ? worldManager.findRoleWorkspot("fisher", this.position.x, this.position.y)
+              : this.findNearestPond(worldManager);
+          if (spot) {
+            targetX = spot.x;
+            targetY = spot.y;
+            this.workspotTarget = { x: spot.x, y: spot.y, faceX: spot.faceX ?? spot.x, faceY: spot.faceY ?? spot.y, action: "WORKING" };
+            const dist = Math.hypot(this.position.x - targetX, this.position.y - targetY);
+            if (dist <= 1.8) {
+              this.behaviorState = "WORKING";
+              this.stateTimer = 4.0 + Math.random() * 3.0;
+              const fx = spot.faceX ?? spot.x;
+              this.direction = fx >= this.position.x ? "RIGHT" : "LEFT";
+              this.anim.flipX = fx < this.position.x;
+              this.clearTarget();
+              return;
+            }
           }
-        } else if (this.role === "blacksmith") {
+        } else if (this.role === "builder" && worldManager && typeof worldManager.findRoleWorkspot === "function") {
+          const spot = worldManager.findRoleWorkspot("builder", this.position.x, this.position.y);
+          if (spot) {
+            targetX = spot.x;
+            targetY = spot.y;
+            this.workspotTarget = { x: spot.x, y: spot.y, faceX: spot.faceX ?? spot.x, faceY: spot.faceY ?? spot.y, action: "WORKING" };
+            const dist = Math.hypot(this.position.x - targetX, this.position.y - targetY);
+            if (dist <= 1.8) {
+              this.behaviorState = "WORKING";
+              this.stateTimer = 3.2 + Math.random() * 2.5;
+              const fx = spot.faceX ?? spot.x;
+              this.direction = fx >= this.position.x ? "RIGHT" : "LEFT";
+              this.anim.flipX = fx < this.position.x;
+              this.clearTarget();
+              return;
+            }
+          }
+        } else if (this.role === "blacksmith" && worldManager && typeof worldManager.findRoleWorkspot === "function") {
+          const spot = worldManager.findRoleWorkspot("blacksmith", this.position.x, this.position.y);
+          if (spot) {
+            targetX = spot.x;
+            targetY = spot.y;
+            this.workspotTarget = { x: spot.x, y: spot.y, faceX: spot.faceX ?? spot.x, faceY: spot.faceY ?? spot.y, action: "WORKING" };
+            const dist = Math.hypot(this.position.x - targetX, this.position.y - targetY);
+            if (dist <= 2.0) {
+              this.behaviorState = "WORKING";
+              this.stateTimer = 3.8 + Math.random() * 2.5;
+              const fx = spot.faceX ?? spot.x;
+              this.direction = fx >= this.position.x ? "RIGHT" : "LEFT";
+              this.anim.flipX = fx < this.position.x;
+              this.clearTarget();
+              return;
+            }
+          }
+        } else if (this.role === "guide" || this.role === "guard") {
+          const step = ++this.aiDecisionCount;
+          targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 14;
+          targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 14;
+        } else if (this.role === "child") {
+          const step = ++this.aiDecisionCount;
+          if (seededRand(this.id, step, 3) < 0.25 && !this.isJumping) {
+            this.triggerJump(8, 0.42);
+            this.behaviorState = "IDLE";
+            this.clearTarget();
+            return;
+          }
+          targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 7;
+          targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 7;
+        } else {
           const step = ++this.aiDecisionCount;
           targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 6;
           targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 6;
-        } else if (this.role === "guide" || this.role === "guard") {
+        }
+
+        // Fallback wander near home if specialized role didn't find a workspot
+        if (!this.workspotTarget && (this.role === "farmer" || this.role === "fisher" || this.role === "builder" || this.role === "blacksmith")) {
           const step = ++this.aiDecisionCount;
-          targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 20;
-          targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 20;
-        } else {
-          const step = ++this.aiDecisionCount;
-          targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 8;
-          targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 8;
+          targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 6;
+          targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 6;
         }
       } else {
         const step = ++this.aiDecisionCount;
         targetX = this.homeX + (seededRand(this.id, step, 1) - 0.5) * 2;
         targetY = this.homeY + (seededRand(this.id, step, 2) - 0.5) * 2;
+      }
+
+      if (seededRand(this.id, this.aiDecisionCount, 9) < 0.35) {
+        this.clearTarget();
+        this.behaviorState = this.role === "merchant" ? "WORKING" : "IDLE";
+        return;
       }
 
       if (det.isAreaWalkable(targetX, targetY, 0.2, 0.2, false, false)) {
@@ -417,7 +498,8 @@ export class NPC extends LivingEntity {
     }
   }
 
-  private findNearestFarm(worldManager: any): { x: number; y: number } | null {
+  private findNearestFarm(worldManager: any): { x: number; y: number; faceX?: number; faceY?: number } | null {
+    if (!worldManager?.villages) return null;
     let bestDist = Infinity;
     let best = null;
     for (const village of worldManager.villages) {
@@ -437,7 +519,8 @@ export class NPC extends LivingEntity {
     return best;
   }
 
-  private findNearestPond(worldManager: any): { x: number; y: number } | null {
+  private findNearestPond(worldManager: any): { x: number; y: number; faceX?: number; faceY?: number } | null {
+    if (!worldManager?.villages) return null;
     let bestDist = Infinity;
     let best = null;
     for (const village of worldManager.villages) {
@@ -458,7 +541,20 @@ export class NPC extends LivingEntity {
   }
 
   onTargetReached() {
-    if (this.role && this.role !== "villager" && this.role !== "child") {
+    if (
+      this.workspotTarget &&
+      Math.hypot(this.workspotTarget.x - this.position.x, this.workspotTarget.y - this.position.y) <= 2.4
+    ) {
+      const fx = this.workspotTarget.faceX ?? this.workspotTarget.x;
+      if (Math.abs(fx - this.position.x) > 0.05) {
+        this.anim.flipX = fx < this.position.x;
+        this.direction = fx >= this.position.x ? "RIGHT" : "LEFT";
+      }
+      this.behaviorState = this.workspotTarget.action;
+      return;
+    }
+
+    if (this.role === "merchant") {
       this.behaviorState = seededRand(this.id, ++this.aiDecisionCount, 3) > 0.3 ? "WORKING" : "IDLE";
     } else {
       this.behaviorState = "IDLE";
@@ -466,6 +562,7 @@ export class NPC extends LivingEntity {
   }
 
   onMovementBlocked() {
+    this.workspotTarget = null;
     this.behaviorState = "IDLE";
   }
 }

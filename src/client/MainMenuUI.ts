@@ -95,19 +95,14 @@ export class MainMenuUI {
     });
   }
 
-  public showMenu() {
+  public showMenu(shared?: { world: any; entities: any }) {
     const menuEl = document.getElementById("main-menu");
     menuEl?.classList.remove("hidden");
 
-    // Start Background
+    // Start live V2 world background behind loading overlay and menu
     if (!this.bgRenderer) {
-      this.bgRenderer = new MenuBackgroundRenderer("main-menu-bg-container");
+      this.bgRenderer = new MenuBackgroundRenderer("main-menu-bg-container", shared);
     }
-
-    // Hide loading screen if it's there
-    setTimeout(() => {
-      document.getElementById("loading-screen")?.classList.add("hidden");
-    }, 500); // give it a moment
   }
 
   public hideMenu() {

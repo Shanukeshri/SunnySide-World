@@ -1,5 +1,13 @@
-import { SettlementData } from '../generation/SettlementGenerator';
 import { EnvironmentInfo, EnvironmentType } from './types';
+
+export interface SettlementData {
+  houses: Array<{ x: number; y: number; footprintW: number; footprintH: number; door?: { x: number; y: number }; [key: string]: any }>;
+  trees: Array<{ x: number; y: number; footprintW?: number; footprintH?: number }>;
+  farms?: Array<{ x: number; y: number; w?: number; h?: number }>;
+  roads?: Array<{ x: number; y: number }>;
+  waterBodies?: Array<{ cells: any[]; [key: string]: any }>;
+  [key: string]: any;
+}
 
 export class EnvironmentDetector {
   private settlementData: SettlementData;

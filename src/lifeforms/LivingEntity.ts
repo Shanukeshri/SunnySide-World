@@ -251,15 +251,12 @@ export abstract class LivingEntity implements ILivingEntity {
       const nx = this.position.x + (dx / dist) * moveDist;
       const ny = this.position.y + (dy / dist) * moveDist;
 
-      // Section 13: Animal direction UP, DOWN, LEFT, RIGHT
-      if (Math.abs(dx) > Math.abs(dy)) {
+      // Section 13: Strictly update horizontal facing even on diagonal paths
+      if (Math.abs(dx) > 0.01) {
+        this.anim.flipX = this.type === 'ANIMAL' ? dx > 0 : dx < 0;
+      }
+      if (Math.abs(dx) >= Math.abs(dy)) {
         this.direction = dx > 0 ? 'RIGHT' : 'LEFT';
-        // Sunnyside animal sprites face LEFT natively, while human characters face RIGHT natively
-        if (this.type === 'ANIMAL') {
-          this.anim.flipX = dx > 0;
-        } else {
-          this.anim.flipX = dx < 0;
-        }
       } else {
         this.direction = dy > 0 ? 'DOWN' : 'UP';
       }
@@ -279,10 +276,101 @@ export abstract class LivingEntity implements ILivingEntity {
     this.updateAnimation(dt);
   }
 
+  protected lastAnimKey: string = '';
+
   /**
    * Section 14: Sprite frame cycling
    */
   protected updateAnimation(dt: number): void {
+    // External animators (e.g. EntityManagerV2 player controller) manage frames directly when anim.action is set
+    if (this.anim.action) {
+      return;
+    }
+
+    if (this.type === 'ANIMAL') {
+      const key = this.movement.isMoving ? 'MOVE' : this.behaviorState;
+      if (key !== this.lastAnimKey) {
+        this.lastAnimKey = key;
+        this.anim.currentFrame = 0;
+        this.anim.frameTimer = 0;
+      }
+
+      if (this.behaviorState === 'EATING' && !this.movement.isMoving) {
+        this.anim.eatingBobOffset = (Math.sin(performance.now() * 0.008 + this.id) * 0.5 + 0.5) * 2.0;
+      } else if (this.species === 'chicken' && this.movement.isMoving) {
+        this.anim.eatingBobOffset = -Math.abs(Math.sin(performance.now() * 0.012 + this.id)) * 1.2;
+      } else {
+        this.anim.eatingBobOffset = 0;
+      }
+
+      const speed = this.movement.isMoving
+        ? this.anim.frameSpeed
+        : this.behaviorState === 'EATING'
+          ? 0.22
+          : this.species === 'chicken'
+            ? 0.45
+            : 0.36;
+
+      this.anim.frameTimer += dt;
+      if (this.anim.frameTimer >= speed) {
+        this.anim.frameTimer = 0;
+        this.anim.currentFrame = (this.anim.currentFrame + 1) % this.anim.totalFrames;
+      }
+      return;
+    }
+
+    if (this.type === 'NPC') {
+      const npcAny = this as any;
+      let key = 'IDLE';
+      let totalFrames = 9;
+      let speed = 0.15;
+      let loop = true;
+
+      if (this.behaviorState === 'DEAD') {
+        key = 'DEATH';
+        totalFrames = 13;
+        speed = 0.1;
+        loop = false;
+      } else if (this.movement.isMoving) {
+        key = 'WALK';
+        totalFrames = 8;
+        speed = 0.1;
+      } else if (this.behaviorState === 'WORKING' && npcAny.compositeSheet) {
+        key = 'WORKING';
+        totalFrames = npcAny.compositeFrames || 10;
+        speed = npcAny.compositeSpeed || 0.08;
+      } else if (this.behaviorState === 'ATTACK') {
+        key = 'ATTACK';
+        totalFrames = 10;
+        speed = 0.06;
+      } else if (this.behaviorState === 'WATERING') {
+        key = 'WATERING';
+        totalFrames = 5;
+        speed = 0.1;
+      } else if (this.behaviorState === 'DIG') {
+        key = 'DIG';
+        totalFrames = 13;
+        speed = 0.07;
+      }
+
+      if (key !== this.lastAnimKey) {
+        this.lastAnimKey = key;
+        this.anim.currentFrame = 0;
+        this.anim.frameTimer = 0;
+      }
+
+      this.anim.frameTimer += dt;
+      if (this.anim.frameTimer >= speed) {
+        this.anim.frameTimer = 0;
+        if (loop) {
+          this.anim.currentFrame = (this.anim.currentFrame + 1) % totalFrames;
+        } else {
+          this.anim.currentFrame = Math.min(totalFrames - 1, this.anim.currentFrame + 1);
+        }
+      }
+      return;
+    }
+
     if (this.movement.isMoving) {
       this.anim.frameTimer += dt;
       if (this.anim.frameTimer >= this.anim.frameSpeed) {
@@ -290,7 +378,6 @@ export abstract class LivingEntity implements ILivingEntity {
         this.anim.currentFrame = (this.anim.currentFrame + 1) % this.anim.totalFrames;
       }
     } else {
-      // In IDLE state, keep resting/idle frame
       this.anim.currentFrame = 0;
       this.anim.frameTimer = 0;
     }

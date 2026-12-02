@@ -1,0 +1,1605 @@
+import { SPRINT_SPEED, SWIM_MULTIPLIER, WALK_SPEED } from '../game/MovementConstants';
+import { Animal } from '../lifeforms/Animal';
+import { EnvironmentDetector } from '../lifeforms/EnvironmentDetector';
+import { LifeformRenderer, HUMAN_ANIMATIONS } from '../lifeforms/LifeformRenderer';
+import { NPC, NPCRole } from '../lifeforms/NPC';
+import { Player } from '../lifeforms/Player';
+import { SPECIES_CONFIGS } from '../lifeforms/speciesConfig';
+import { EnvironmentInfo, EnvironmentType, HeartParticle, SpeciesType } from '../lifeforms/types';
+import { BLOCK_DEFS } from './blocks';
+import { WorldV2 } from './world';
+
+export interface V2RemotePlayer {
+  sessionId: string;
+  name: string;
+  hairstyle: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  facing: 'LEFT' | 'RIGHT';
+  isMoving: boolean;
+  isSprinting: boolean;
+  behaviorState: 'IDLE' | 'WALK' | 'WORKING' | 'ATTACK';
+  actionTimer: number;
+  animTime: number;
+  entity: Player;
+}
+
+/**
+ * Adapts the original game's EnvironmentDetector to query WorldV2's
+ * 2.5D terrain, bridges, water, fences, and solid props.
+ */
+export class V2EnvironmentDetector extends EnvironmentDetector {
+  constructor(private world: WorldV2) {
+    super(
+      {
+        seed: 1,
+        width: 1,
+        height: 1,
+        grid: [[{ terrain: 'grass', isRoad: false, isRoadReserved: false, isWater: false, isFarm: false, blocked: false }]],
+        houses: [],
+        farms: [],
+        farmObjects: [],
+        wells: [],
+        trees: [],
+        bushes: [],
+        decorations: [],
+        waterBodies: [],
+        validation: {} as any,
+      },
+      0,
+      0
+    );
+  }
+
+  public override isWalkable(x: number, y: number, allowWater = false, waterOnly = false): boolean {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    const cell = this.world.getTerrainCell(tx, ty);
+    if (!cell) return false;
+
+    const topZ = this.world.blockMap.getColumnTopZ(tx, ty);
+    const topBlock = topZ >= 0 ? this.world.blockMap.getBlock(tx, ty, topZ) : undefined;
+    const surf = this.world.getSurfaceAt(tx, ty);
+
+    const isWater = surf.hasWater && cell.waterType !== 'none';
+    if (waterOnly) return isWater;
+    if (isWater && !allowWater) return false;
+
+    if (topBlock && !BLOCK_DEFS[topBlock.type].walkableTop) {
+      return false;
+    }
+
+    // Check solid props across nearby chunks (houses, trees, pillars, windmills)
+    const cx = Math.floor(tx / 16);
+    const cy = Math.floor(ty / 16);
+    for (let dcy = -1; dcy <= 1; dcy++) {
+      for (let dcx = -1; dcx <= 1; dcx++) {
+        const chunk = this.world.chunks.get(`${cx + dcx},${cy + dcy}`);
+        if (!chunk) continue;
+        for (const prop of chunk.props) {
+          if (!prop.solid) continue;
+          if (prop.type === 'house') {
+            const tw = (prop.w || 100) / 16;
+            const th = (prop.h || 76) / 16;
+            const halfW = tw * 0.44;
+            const botY = prop.y + 0.5 + th * (1 - (prop.anchorY || 0.9)) - 0.12;
+            const depth = Math.min(2.1, th * 0.42);
+            const topY = botY - depth;
+            if (Math.abs(x - (prop.x + 0.5)) < halfW && y >= topY && y <= botY) {
+              return false;
+            }
+          } else if (prop.type === 'windmill') {
+            const tw = (prop.w || 64) / 16;
+            const th = (prop.h || 64) / 16;
+            const halfW = tw * 0.34;
+            const botY = prop.y + 0.5 + th * (1 - (prop.anchorY || 0.9)) - 0.1;
+            const topY = botY - 1.5;
+            if (Math.abs(x - (prop.x + 0.5)) < halfW && y >= topY && y <= botY) {
+              return false;
+            }
+          } else if (prop.type.includes('tree') || prop.type === 'conifer') {
+            // 2.5D trunk base footprint: allows walking behind the upper canopy
+            if (Math.abs(x - (prop.x + 0.5)) < 0.36 && y >= prop.y + 0.25 && y <= prop.y + 0.68) {
+              return false;
+            }
+          } else {
+            const halfW = Math.max(0.28, Math.min(0.9, ((prop.w || 16) / 16) * 0.38));
+            const halfD = Math.max(0.22, halfW * 0.65);
+            const nx = (x - (prop.x + 0.5)) / halfW;
+            const ny = (y - (prop.y + 0.5)) / halfD;
+            if (nx * nx + ny * ny < 1.0) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+
+    return true;
+  }
+
+  public override getEnvironmentAt(x: number, y: number): EnvironmentInfo {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    const cell = this.world.getTerrainCell(tx, ty);
+    const isWater = Boolean(cell && cell.waterLevel > 0);
+    const isGrass = Boolean(cell && !isWater && (cell.biome === 'lush_meadow' || cell.biome === 'autumn_forest'));
+    let type: EnvironmentType = 'GRASSLAND';
+    if (isWater) type = 'WATER';
+    else if (cell?.biome === 'autumn_forest') type = 'JUNGLE';
+    return {
+      grass: isGrass,
+      water: isWater,
+      village: false,
+      denseTrees: cell?.biome === 'autumn_forest',
+      type,
+      isWalkable: this.isWalkable(x, y),
+      hasGrass: isGrass,
+      treeDensity: cell?.biome === 'autumn_forest' ? 0.6 : 0.1,
+      distToVillageCenter: 20,
+    };
+  }
+}
+
+function seededRand(seed: number, step: number): number {
+  let h = (seed * 374761393 + step * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+export interface V2VfxParticle {
+  id: number;
+  stripId: string;
+  x: number;
+  y: number;
+  z: number;
+  frame: number;
+  totalFrames: number;
+  timer: number;
+  speed: number;
+  scale: number;
+}
+
+export interface V2Bird {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  frame: number;
+  timer: number;
+}
+
+export interface V2Enemy {
+  id: number;
+  type: 'slime' | 'goblin' | 'skeleton' | 'wolf';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  state: 'IDLE' | 'PATROL' | 'CHASE' | 'ATTACK' | 'DEAD';
+  patrolTimer: number;
+  attackCooldown: number;
+  attackAnimTimer?: number;
+  hurtTimer: number;
+  deathTimer: number;
+  facing: 'LEFT' | 'RIGHT';
+  frame: number;
+  frameTimer: number;
+  lastAnimState?: string;
+}
+
+export interface EnemyAnimSpec {
+  stripKey: string;
+  totalFrames: number;
+  speed: number;
+  loop: boolean;
+}
+
+const GOBLIN_ANIMS: Record<string, EnemyAnimSpec> = {
+  DEAD: { stripKey: 'goblin_death', totalFrames: 9, speed: 0.09, loop: false },
+  HURT: { stripKey: 'goblin_hurt', totalFrames: 8, speed: 0.075, loop: true },
+  ATTACK: { stripKey: 'goblin_attack', totalFrames: 9, speed: 0.07, loop: false },
+  CHASE: { stripKey: 'goblin_run', totalFrames: 8, speed: 0.08, loop: true },
+  PATROL: { stripKey: 'goblin_walk', totalFrames: 8, speed: 0.1, loop: true },
+  IDLE: { stripKey: 'goblin_idle', totalFrames: 8, speed: 0.13, loop: true },
+};
+
+const SKELETON_ANIMS: Record<string, EnemyAnimSpec> = {
+  DEAD: { stripKey: 'skeleton_death', totalFrames: 10, speed: 0.09, loop: false },
+  HURT: { stripKey: 'skeleton_hurt', totalFrames: 7, speed: 0.075, loop: true },
+  ATTACK: { stripKey: 'skeleton_attack', totalFrames: 7, speed: 0.075, loop: false },
+  CHASE: { stripKey: 'skeleton_walk', totalFrames: 8, speed: 0.08, loop: true },
+  PATROL: { stripKey: 'skeleton_walk', totalFrames: 8, speed: 0.11, loop: true },
+  IDLE: { stripKey: 'skeleton_idle', totalFrames: 6, speed: 0.14, loop: true },
+};
+
+export function getEnemyAnimSpec(en: Pick<V2Enemy, 'type' | 'state' | 'hurtTimer'>): { key: string; spec: EnemyAnimSpec } {
+  const table = en.type === 'skeleton' ? SKELETON_ANIMS : GOBLIN_ANIMS;
+  const key =
+    en.state === 'DEAD'
+      ? 'DEAD'
+      : en.hurtTimer > 0
+      ? 'HURT'
+      : en.state === 'ATTACK'
+      ? 'ATTACK'
+      : en.state === 'CHASE'
+      ? 'CHASE'
+      : en.state === 'PATROL'
+      ? 'PATROL'
+      : 'IDLE';
+  return { key, spec: table[key] || table.IDLE };
+}
+
+export type V2ToolType = 'axe' | 'pickaxe' | 'sword' | 'shovel' | 'water' | 'rod' | 'hammer' | 'carry';
+
+export class EntityManagerV2 {
+  public detector: V2EnvironmentDetector;
+  public lifeformRenderer = new LifeformRenderer();
+  public playerEntity: Player;
+  public remotePlayers = new Map<string, V2RemotePlayer>();
+  public animals: Animal[] = [];
+  public npcs: NPC[] = [];
+  public enemies: V2Enemy[] = [];
+  public birds: V2Bird[] = [];
+  public vfx: V2VfxParticle[] = [];
+  public particles: HeartParticle[] = [];
+
+  // Visual Z-smoothing & gravity physics per entity id
+  private visualZ = new Map<number, number>();
+  private verticalVel = new Map<number, number>();
+  private nextEntityId = 1;
+  private nextParticleId = 1;
+  private spawnedChunks = new Set<string>();
+  private playerActionTimer = 0;
+  private playerActionName = 'IDLE';
+  private lastPlayerAnimAction = 'IDLE';
+  private runDustTimer = 0;
+  private wasJumping = false;
+  public activeTool: V2ToolType = 'hammer';
+  public fishingState: 'NONE' | 'CASTING' | 'WAITING' | 'REELING' | 'CAUGHT' = 'NONE';
+  public fishingTimer = 0;
+  public rollTimer = 0;
+  public hurtTimer = 0;
+  public isDead = false;
+  public deathTimer = 0;
+
+  // Compatibility state for HUD & networking
+  public player = {
+    id: 'local',
+    name: 'Explorer',
+    hairstyle: 'curlyhair',
+    x: 18.5,
+    y: 12.5,
+    z: 3,
+    vx: 0,
+    vy: 0,
+    facing: 'RIGHT' as 'LEFT' | 'RIGHT',
+    health: 100,
+    maxHealth: 100,
+    hunger: 100,
+    maxHunger: 100,
+    stamina: 100,
+    maxStamina: 100,
+    isSprinting: false,
+    inWater: false,
+    wood: 12,
+    stone: 8,
+    food: 5,
+  };
+
+  constructor(world: WorldV2) {
+    this.detector = new V2EnvironmentDetector(world);
+    const spawn = this.findSafeSpawn(world, 18, 12);
+    this.playerEntity = new Player(
+      this.nextEntityId++,
+      SPECIES_CONFIGS.player,
+      spawn.x,
+      spawn.y,
+      'curlyhair'
+    );
+    this.visualZ.set(this.playerEntity.id, spawn.z);
+    this.syncPlayerMirror(spawn.z);
+  }
+
+  private syncPlayerMirror(z: number): void {
+    this.player.x = this.playerEntity.position.x;
+    this.player.y = this.playerEntity.position.y;
+    this.player.z = z;
+    this.player.facing = this.playerEntity.anim.flipX ? 'LEFT' : 'RIGHT';
+    this.player.health = this.playerEntity.health;
+  }
+
+  public getGroundZ(x: number, y: number, world: WorldV2): number {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    const cell = world.getTerrainCell(tx, ty);
+    const surf = world.getSurfaceAt(tx, ty);
+    if (surf.surfaceZ >= 0) return surf.surfaceZ;
+    return cell ? (cell.waterLevel > 0 ? cell.waterLevel : cell.height) : 3;
+  }
+
+  public getVisualZ(entityId: number, x: number, y: number, world: WorldV2): number {
+    const cached = this.visualZ.get(entityId);
+    if (cached !== undefined) return cached;
+    return this.getGroundZ(x, y, world);
+  }
+
+  public getEntityZ(entityId: number, x: number, y: number, world: WorldV2, dt = 0): number {
+    const targetZ = this.getGroundZ(x, y, world);
+    const prev = this.visualZ.get(entityId) ?? targetZ;
+    if (dt <= 0) {
+      return prev;
+    }
+
+    let vz = this.verticalVel.get(entityId) ?? 0;
+    let next = prev;
+
+    const GRAVITY = 18.0; // Z-levels / s^2
+    if (prev < targetZ - 0.001 && vz <= 0) {
+      // Smooth jump arc when stepping/climbing from a lower level to a higher level
+      const rise = targetZ - prev + 0.42;
+      vz = Math.sqrt(2 * GRAVITY * rise);
+    }
+
+    if (prev > targetZ + 0.001 || prev < targetZ - 0.001 || Math.abs(vz) > 0.001) {
+      vz -= GRAVITY * dt;
+      next = prev + vz * dt;
+      if (vz <= 0 && next <= targetZ) {
+        if (vz < -4.0 && entityId === this.playerEntity.id) {
+          this.spawnVfx('vfx_dust_land', x, y, targetZ, 6, 0.06, 1.4);
+        }
+        next = targetZ;
+        vz = 0;
+      }
+    } else {
+      next = targetZ;
+      vz = 0;
+    }
+
+    this.visualZ.set(entityId, next);
+    this.verticalVel.set(entityId, vz);
+    return next;
+  }
+
+  resetForWorld(world: WorldV2): void {
+    this.animals = [];
+    this.npcs = [];
+    this.enemies = [];
+    this.birds = [];
+    this.vfx = [];
+    this.particles = [];
+    this.visualZ.clear();
+    this.verticalVel.clear();
+    this.spawnedChunks.clear();
+    this.nextEntityId = 1;
+    const spawn = this.findSafeSpawn(world, 18, 12);
+    this.playerEntity = new Player(
+      this.nextEntityId++,
+      SPECIES_CONFIGS.player,
+      spawn.x,
+      spawn.y,
+      this.player.hairstyle
+    );
+    this.visualZ.set(this.playerEntity.id, spawn.z);
+    this.syncPlayerMirror(spawn.z);
+  }
+
+  findSafeSpawn(world: WorldV2, startX: number, startY: number): { x: number; y: number; z: number } {
+    for (let r = 0; r <= 18; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const tx = startX + dx;
+          const ty = startY + dy;
+          const cell = world.getTerrainCell(tx, ty);
+          if (cell && cell.waterLevel === 0 && cell.slope <= 1) {
+            return { x: tx + 0.5, y: ty + 0.5, z: cell.height };
+          }
+        }
+      }
+    }
+    return { x: startX + 0.5, y: startY + 0.5, z: 3 };
+  }
+
+  spawnAnimalsInVisibleChunks(world: WorldV2, centerX: number, centerY: number): void {
+    const ccx = Math.floor(centerX / 16);
+    const ccy = Math.floor(centerY / 16);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cx = ccx + dx;
+        const cy = ccy + dy;
+        const key = `${cx},${cy}`;
+        if (this.spawnedChunks.has(key)) continue;
+        this.spawnedChunks.add(key);
+
+        const chunk = world.getOrCreateChunk(cx, cy);
+        const seedBase = cx * 73856093 + cy * 19349663;
+
+        // 1. Spawn NPCs near village cottages & paths (using all 9 NPC_ROLE_CONFIGS & composite sheets)
+        const roles: NPCRole[] = ['farmer', 'builder', 'blacksmith', 'fisher', 'guard', 'guide', 'merchant', 'child', 'villager'];
+        for (const prop of chunk.props) {
+          if (prop.type === 'house' && this.npcs.length < 48) {
+            const perHouse = 2 + (Math.floor(seededRand(seedBase, prop.x * 13 + prop.y) * 2));
+            for (let k = 0; k < perHouse && this.npcs.length < 48; k++) {
+              const nid = this.nextEntityId++;
+              const role = roles[nid % roles.length];
+              const ox = (k - 0.5) * 1.6;
+              const oy = 1.9 + (k % 2) * 0.9;
+              const nx = prop.x + 0.5 + ox;
+              const ny = prop.y + oy;
+              const npc = new NPC(nid, SPECIES_CONFIGS.villager, nx, ny, nx, ny, role);
+              this.npcs.push(npc);
+              this.visualZ.set(nid, prop.z);
+            }
+          }
+        }
+
+        // Also spawn occasional wandering NPCs on flat meadow/road tiles (strolling/guiding roles only)
+        if (this.npcs.length < 48 && seededRand(seedBase, 7) < 0.55) {
+          const wanderRoles: NPCRole[] = ['villager', 'guide', 'merchant'];
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const lx = 3 + Math.floor(seededRand(seedBase, 80 + attempt * 2) * 10);
+            const ly = 3 + Math.floor(seededRand(seedBase, 81 + attempt * 2) * 10);
+            const cell = chunk.cells[ly * 16 + lx];
+            if (cell && cell.waterLevel === 0 && cell.slope <= 1 && (cell.biome === 'lush_meadow' || cell.biome === 'farmland_plateau')) {
+              const nid = this.nextEntityId++;
+              const role = wanderRoles[nid % wanderRoles.length];
+              const npc = new NPC(nid, SPECIES_CONFIGS.villager, cell.x + 0.5, cell.y + 0.5, cell.x + 0.5, cell.y + 0.5, role);
+              this.npcs.push(npc);
+              this.visualZ.set(nid, cell.height);
+              break;
+            }
+          }
+        }
+
+        if (this.animals.length >= 160) continue;
+
+        // 1b. Spawn Goblin & Skeleton enemies in forests, ruins, and crystal groves
+        if (this.enemies.length < 28 && seededRand(seedBase, 19) < 0.65) {
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const lx = 3 + Math.floor(seededRand(seedBase, 90 + attempt * 2) * 10);
+            const ly = 3 + Math.floor(seededRand(seedBase, 91 + attempt * 2) * 10);
+            const cell = chunk.cells[ly * 16 + lx];
+            if (cell && cell.waterLevel === 0 && cell.slope <= 1 && Math.hypot(cell.x - 18, cell.y - 12) > 10) {
+              const isSkel = cell.biome === 'swamp_ruins' || cell.biome === 'crystal_grove' || seededRand(seedBase, 95) < 0.45;
+              const eid = this.nextEntityId++;
+              this.enemies.push({
+                id: eid,
+                type: isSkel ? 'skeleton' : 'goblin',
+                x: cell.x + 0.5,
+                y: cell.y + 0.5,
+                vx: 0,
+                vy: 0,
+                hp: isSkel ? 45 : 35,
+                maxHp: isSkel ? 45 : 35,
+                speed: isSkel ? 2.1 : 2.5,
+                damage: isSkel ? 10 : 8,
+                state: 'IDLE',
+                patrolTimer: 1.5,
+                attackCooldown: 0,
+                hurtTimer: 0,
+                deathTimer: 0,
+                facing: 'LEFT',
+                frame: 0,
+                frameTimer: 0,
+              });
+              this.visualZ.set(eid, cell.height);
+              break;
+            }
+          }
+        }
+
+        // 1c. Spawn ambient flying birds
+        if (this.birds.length < 18 && seededRand(seedBase, 29) < 0.7) {
+          this.birds.push({
+            id: this.nextEntityId++,
+            x: cx * 16 + 4 + seededRand(seedBase, 31) * 8,
+            y: cy * 16 + 4 + seededRand(seedBase, 32) * 8,
+            vx: (seededRand(seedBase, 33) - 0.5) * 3.2,
+            vy: (seededRand(seedBase, 34) - 0.5) * 2.2,
+            frame: 0,
+            timer: 0,
+          });
+        }
+
+        // 2. Spawn Animal herds (cow, sheep, pig, chicken, duck, rabbit, deer) — multiple herds per chunk
+        let herdsSpawned = 0;
+        for (let attempt = 0; attempt < 10 && herdsSpawned < 3 && this.animals.length < 160; attempt++) {
+          const lx = 2 + Math.floor(seededRand(seedBase, 10 + attempt * 3) * 12);
+          const ly = 2 + Math.floor(seededRand(seedBase, 11 + attempt * 3) * 12);
+          const cell = chunk.cells[ly * 16 + lx];
+          if (!cell) continue;
+
+          let species: SpeciesType | null = null;
+          if (cell.waterType === 'pond' || cell.waterType === 'river') {
+            species = 'duck';
+          } else if (cell.waterLevel === 0 && cell.slope <= 1) {
+            if (cell.biome === 'lush_meadow') {
+              const pick = seededRand(seedBase, 40 + attempt);
+              species = pick < 0.24 ? 'cow' : pick < 0.48 ? 'sheep' : pick < 0.70 ? 'chicken' : pick < 0.88 ? 'pig' : 'rabbit';
+            } else if (cell.biome === 'autumn_forest') {
+              const pick = seededRand(seedBase, 40 + attempt);
+              species = pick < 0.35 ? 'deer' : pick < 0.65 ? 'pig' : 'rabbit';
+            } else if (cell.biome === 'beach') {
+              species = 'rabbit';
+            }
+          }
+
+          if (species) {
+            const count = species === 'cow' || species === 'sheep' || species === 'chicken' || species === 'duck' ? 4 : 3;
+            for (let k = 0; k < count; k++) {
+              const id = this.nextEntityId++;
+              const ax = cell.x + 0.5 + (k % 2) * 0.9;
+              const ay = cell.y + 0.5 + Math.floor(k / 2) * 0.8;
+              const animal = new Animal(id, SPECIES_CONFIGS[species], ax, ay);
+              this.animals.push(animal);
+              this.visualZ.set(id, cell.waterLevel > 0 ? cell.waterLevel : cell.height);
+            }
+            herdsSpawned++;
+          }
+        }
+      }
+    }
+  }
+
+  updatePlayer(
+    dt: number,
+    inputX: number,
+    inputY: number,
+    sprinting: boolean,
+    world: WorldV2
+  ): void {
+    const p = this.player;
+    const pe = this.playerEntity;
+
+    const curCell = world.getTerrainCell(Math.floor(pe.position.x), Math.floor(pe.position.y));
+    p.inWater = Boolean(curCell && curCell.waterLevel > 0 && curCell.waterType !== 'none');
+
+    const len = Math.hypot(inputX, inputY);
+    const canSprint = sprinting && p.stamina > 5 && len > 0.01 && !p.inWater;
+    p.isSprinting = canSprint;
+    if (canSprint) {
+      p.stamina = Math.max(0, p.stamina - dt * 16);
+    } else {
+      p.stamina = Math.min(p.maxStamina, p.stamina + dt * 12);
+    }
+    p.hunger = Math.max(0, p.hunger - dt * 0.25);
+
+    const baseSpeed = canSprint ? SPRINT_SPEED : WALK_SPEED;
+    pe.movement.speed = p.inWater ? baseSpeed * SWIM_MULTIPLIER : baseSpeed;
+    pe.moveInputX = inputX;
+    pe.moveInputY = inputY;
+
+    const prevX = pe.position.x;
+    const prevY = pe.position.y;
+    pe.updatePlayer(dt, this.detector);
+
+    // Enforce 2.5D cliff-wall traversal check on tile change (block climbing up >= 2, allow dropping down ledges onto walkable ground)
+    if (
+      Math.floor(prevX) !== Math.floor(pe.position.x) ||
+      Math.floor(prevY) !== Math.floor(pe.position.y)
+    ) {
+      const toTx = Math.floor(pe.position.x);
+      const toTy = Math.floor(pe.position.y);
+      const trav = world.canTraverse(
+        Math.floor(prevX),
+        Math.floor(prevY),
+        toTx,
+        toTy
+      );
+      const playerVz = this.verticalVel.get(pe.id) ?? 0;
+      const mustJumpToStepUp = trav.reason === 'step_up' && !pe.isJumping && playerVz <= 0;
+      if (!trav.walkable || mustJumpToStepUp) {
+        const destCell = world.getTerrainCell(toTx, toTy);
+        const canDropDown =
+          trav.reason === 'cliff_wall' &&
+          trav.deltaZ < 0 &&
+          destCell &&
+          (destCell.waterLevel === 0 || destCell.waterType === 'pond');
+        if (!canDropDown) {
+          pe.position.x = prevX;
+          pe.position.y = prevY;
+        }
+      }
+    }
+
+    p.vx = (pe.position.x - prevX) / Math.max(0.001, dt);
+    p.vy = (pe.position.y - prevY) / Math.max(0.001, dt);
+
+    // Update vertical Z physics with gravity before deciding airborne/landing animations
+    const z = this.getEntityZ(pe.id, pe.position.x, pe.position.y, world, dt);
+    const groundZ = this.getGroundZ(pe.position.x, pe.position.y, world);
+
+    // Update timers
+    if (this.hurtTimer > 0) this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+    if (this.rollTimer > 0) this.rollTimer = Math.max(0, this.rollTimer - dt);
+    if (this.isDead) {
+      this.deathTimer -= dt;
+      if (this.deathTimer <= 0) {
+        this.isDead = false;
+        pe.health = p.maxHealth;
+        p.health = p.maxHealth;
+        const spawn = this.findSafeSpawn(world, 18, 12);
+        pe.position.x = spawn.x;
+        pe.position.y = spawn.y;
+        this.visualZ.set(pe.id, spawn.z);
+        this.verticalVel.set(pe.id, 0);
+      }
+    }
+
+    // Fishing state machine (cancel cleanly if player moves away)
+    if (this.fishingState !== 'NONE') {
+      this.playerActionTimer = 0;
+      if (len > 0.1) {
+        this.fishingState = 'NONE';
+        this.fishingTimer = 0;
+      } else {
+        this.fishingTimer -= dt;
+        if (this.fishingState === 'CASTING' && this.fishingTimer <= 0) {
+          this.fishingState = 'WAITING';
+          this.fishingTimer = 1.2;
+          pe.anim.currentFrame = 14;
+          pe.anim.frameTimer = 0;
+        } else if (this.fishingState === 'WAITING' && this.fishingTimer <= 0) {
+          this.fishingState = 'REELING';
+          this.fishingTimer = 0.85;
+          pe.anim.currentFrame = 0;
+          pe.anim.frameTimer = 0;
+        } else if (this.fishingState === 'REELING' && this.fishingTimer <= 0) {
+          this.fishingState = 'CAUGHT';
+          this.fishingTimer = 0.9;
+          pe.anim.currentFrame = 0;
+          pe.anim.frameTimer = 0;
+          p.food += 1;
+          this.spawnVfx('vfx_glint_1', pe.position.x, pe.position.y - 0.6, z, 6, 0.08, 1.5);
+        } else if (this.fishingState === 'CAUGHT' && this.fishingTimer <= 0) {
+          this.fishingState = 'NONE';
+          pe.anim.currentFrame = 0;
+          pe.anim.frameTimer = 0;
+        }
+      }
+    }
+
+    // Landing dust VFX when jump or level climb/fall ends
+    const vz = this.verticalVel.get(pe.id) ?? 0;
+    const isAirborneZ = z > groundZ + 0.10 || z < groundZ - 0.08 || Math.abs(vz) > 0.4;
+    const isFallingNow = z > groundZ + 0.14;
+    const isJumpingNow = pe.isJumping || pe.anim.jumpOffset > 0.1 || isAirborneZ;
+    if (this.wasJumping && !isJumpingNow) {
+      this.spawnVfx('vfx_dust_land', pe.position.x, pe.position.y, groundZ, 6, 0.06, 1.5);
+    }
+    this.wasJumping = isJumpingNow;
+
+    // Sprint dust trail
+    if (p.isSprinting && pe.movement.isMoving && !p.inWater && !isFallingNow) {
+      this.runDustTimer += dt;
+      if (this.runDustTimer >= 0.22) {
+        this.runDustTimer = 0;
+        this.spawnVfx('vfx_dust_run', pe.position.x, pe.position.y + 0.1, z, 8, 0.06, 1.3);
+      }
+    }
+
+    // Priority order matching SurvivalRenderer.ts
+    let action = 'IDLE';
+    if (this.isDead) {
+      action = 'DEATH';
+    } else if (this.hurtTimer > 0) {
+      action = 'HURT';
+    } else if (this.fishingState !== 'NONE') {
+      action = this.fishingState === 'WAITING' ? 'CASTING' : this.fishingState;
+    } else if (this.rollTimer > 0) {
+      action = 'ROLL';
+    } else if (this.playerActionTimer > 0) {
+      this.playerActionTimer = Math.max(0, this.playerActionTimer - dt);
+      action = this.playerActionName;
+    } else if (p.inWater) {
+      action = 'SWIMMING';
+    } else if (isJumpingNow) {
+      action = 'JUMP';
+    } else if (this.activeTool === 'carry') {
+      action = 'CARRY';
+    } else if (pe.movement.isMoving) {
+      action = p.isSprinting ? 'RUN' : 'WALK';
+    } else {
+      action = 'IDLE';
+    }
+
+    if (action !== this.lastPlayerAnimAction) {
+      this.lastPlayerAnimAction = action;
+      pe.anim.currentFrame = 0;
+      pe.anim.frameTimer = 0;
+    }
+
+    const animDef = HUMAN_ANIMATIONS[action] || HUMAN_ANIMATIONS.IDLE;
+    pe.anim.action = action;
+    pe.anim.showTool = true;
+    pe.behaviorState = (action === 'ATTACK' ? 'ATTACK' : action === 'IDLE' ? 'IDLE' : 'WALK') as any;
+    pe.hurtTimer = this.hurtTimer;
+
+    if (this.fishingState === 'WAITING') {
+      pe.anim.currentFrame = 14;
+    } else if (action === 'CARRY' && !pe.movement.isMoving) {
+      // Standing still while carrying: hold resting carry pose instead of walking in place
+      pe.anim.currentFrame = 0;
+      pe.anim.frameTimer = 0;
+    } else {
+      const oneShot =
+        action === 'DEATH' ||
+        action === 'ROLL' ||
+        action === 'JUMP' ||
+        action === 'HURT' ||
+        action === 'AXE' ||
+        action === 'MINING' ||
+        action === 'DIG' ||
+        action === 'ATTACK' ||
+        action === 'WATERING' ||
+        action === 'HAMMERING' ||
+        action === 'CASTING' ||
+        action === 'REELING' ||
+        action === 'CAUGHT' ||
+        action === 'DOING';
+      const frameSpeed = action === 'JUMP' ? 0.062 : animDef.speed;
+      pe.anim.frameTimer += dt;
+      if (pe.anim.frameTimer >= frameSpeed) {
+        pe.anim.frameTimer = 0;
+        if (oneShot) {
+          pe.anim.currentFrame = Math.min(animDef.totalFrames - 1, pe.anim.currentFrame + 1);
+        } else {
+          pe.anim.currentFrame = (pe.anim.currentFrame + 1) % animDef.totalFrames;
+        }
+      }
+    }
+
+    this.syncPlayerMirror(z);
+  }
+
+  public spawnVfx(
+    stripId: string,
+    x: number,
+    y: number,
+    z: number,
+    totalFrames: number,
+    speed = 0.07,
+    scale = 1.4
+  ): void {
+    this.vfx.push({
+      id: this.nextParticleId++,
+      stripId,
+      x,
+      y,
+      z,
+      frame: 0,
+      totalFrames,
+      timer: 0,
+      speed,
+      scale,
+    });
+  }
+
+  public triggerRoll(): void {
+    if (this.rollTimer > 0 || this.isDead) return;
+    this.rollTimer = 0.55;
+    this.playerEntity.anim.currentFrame = 0;
+    const dir = this.playerEntity.anim.flipX ? -1 : 1;
+    this.playerEntity.position.x += dir * 0.65;
+    this.spawnVfx('vfx_dust_general', this.playerEntity.position.x, this.playerEntity.position.y, this.player.z, 8, 0.06, 1.5);
+  }
+
+  public feedOrEat(): void {
+    const px = this.playerEntity.position.x;
+    const py = this.playerEntity.position.y;
+    for (const a of this.animals) {
+      if (Math.hypot(a.position.x - px, a.position.y - py) < 2.2) {
+        a.behaviorState = 'EATING';
+        a.triggerPetJumps();
+        this.particles.push({
+          id: this.nextParticleId++,
+          x: a.position.x,
+          y: a.position.y - 0.5,
+          vx: 0,
+          vy: -0.6,
+          life: 1.2,
+          maxLife: 1.2,
+          alpha: 1,
+          scale: 1,
+          color: '#fb7185',
+          wobbleSpeed: 5,
+          wobbleAmp: 0.04,
+        });
+        return;
+      }
+    }
+    if (this.player.food > 0 && this.player.hunger < this.player.maxHunger) {
+      this.player.food--;
+      this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 25);
+    }
+  }
+
+  public getNearestInteractable(): { kind: 'npc' | 'animal'; label: string } | null {
+    const px = this.playerEntity.position.x;
+    const py = this.playerEntity.position.y;
+    for (const n of this.npcs) {
+      if (Math.hypot(n.position.x - px, n.position.y - py) < 2.2) {
+        return { kind: 'npc', label: `[E] Talk to ${n.customTitle || 'Villager'}` };
+      }
+    }
+    for (const a of this.animals) {
+      if (Math.hypot(a.position.x - px, a.position.y - py) < 2.0) {
+        return { kind: 'animal', label: `[E] Pet ${a.species.toUpperCase()}` };
+      }
+    }
+    return null;
+  }
+
+  triggerAction(
+    anim:
+      | 'AXE'
+      | 'MINING'
+      | 'DIG'
+      | 'ATTACK'
+      | 'WATERING'
+      | 'HAMMERING'
+      | 'CASTING'
+      | 'DOING'
+  ): void {
+    const def = HUMAN_ANIMATIONS[anim] || HUMAN_ANIMATIONS.ATTACK;
+    this.playerActionName = anim;
+    this.lastPlayerAnimAction = anim;
+    this.playerEntity.anim.action = anim;
+    this.playerEntity.behaviorState = anim === 'ATTACK' ? 'ATTACK' : 'WORKING';
+    this.playerEntity.anim.currentFrame = 0;
+    this.playerEntity.anim.frameTimer = 0;
+    this.playerActionTimer = Math.max(0.38, def.totalFrames * def.speed);
+
+    // Only pet animals & talk to NPCs when explicitly interacting (DOING / [E]), not when swinging weapons/tools
+    if (anim !== 'DOING') return;
+
+    for (const a of this.animals) {
+      if (Math.hypot(a.position.x - this.playerEntity.position.x, a.position.y - this.playerEntity.position.y) < 1.8) {
+        a.triggerPetJumps();
+        a.interaction.isPetted = true;
+        a.interaction.pettedTimer = 2.0;
+        this.playerEntity.triggerJump(8, 0.26);
+        this.particles.push({
+          id: this.nextParticleId++,
+          x: a.position.x,
+          y: a.position.y - 0.5,
+          vx: 0,
+          vy: -0.6,
+          life: 1.2,
+          maxLife: 1.2,
+          alpha: 1,
+          scale: 1,
+          color: '#fb7185',
+          wobbleSpeed: 5,
+          wobbleAmp: 0.04,
+        });
+      }
+    }
+
+    for (const n of this.npcs) {
+      if (Math.hypot(n.position.x - this.playerEntity.position.x, n.position.y - this.playerEntity.position.y) < 2.0) {
+        n.currentExpression = { type: 'chat', timer: 2.5 };
+      }
+    }
+  }
+
+  private findRoleWorkspotInV2(
+    world: WorldV2,
+    role: NPCRole | undefined,
+    nx: number,
+    ny: number
+  ): { x: number; y: number; faceX: number; faceY: number } | null {
+    if (!role) return null;
+    const ncx = Math.floor(nx / 16);
+    const ncy = Math.floor(ny / 16);
+    let bestDist = Infinity;
+    let best: { x: number; y: number; faceX: number; faceY: number } | null = null;
+
+    const tryCandidate = (tx: number, ty: number, faceX: number, faceY: number, maxRange: number) => {
+      const d = Math.hypot(tx - nx, ty - ny);
+      if (d < bestDist && d <= maxRange && this.detector.isAreaWalkable(tx, ty, 0.2, 0.2, false, false)) {
+        bestDist = d;
+        best = { x: tx, y: ty, faceX, faceY };
+      }
+    };
+
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const chunk = world.chunks.get(`${ncx + dx},${ncy + dy}`);
+        if (!chunk) continue;
+
+        if (role === 'farmer') {
+          for (const prop of chunk.props) {
+            if (prop.type === 'wheat') {
+              tryCandidate(prop.x + 0.5, prop.y + 0.5, prop.x + 0.5, prop.y + 0.5, 16);
+            }
+          }
+          for (let i = 0; i < chunk.cells.length; i += 3) {
+            const c = chunk.cells[i];
+            if (c.waterLevel === 0 && (c.biome === 'farmland_plateau' || world.blockMap.getBlock(c.x, c.y, c.height - 1)?.type === 'tilled_soil')) {
+              tryCandidate(c.x + 0.5, c.y + 0.5, c.x + 0.5, c.y + 0.5, 14);
+            }
+          }
+        } else if (role === 'builder' || role === 'blacksmith') {
+          for (const prop of chunk.props) {
+            const match =
+              role === 'blacksmith'
+                ? prop.type === 'smithy' || prop.type === 'house'
+                : prop.type === 'tree' || prop.type === 'autumn_tree' || prop.type === 'conifer' || prop.type === 'house';
+            if (!match) continue;
+            const px = prop.x + 0.5;
+            const py = prop.y + 0.5;
+            const offset = prop.type === 'house' ? 1.8 : 1.1;
+            tryCandidate(px - offset, py + 0.4, px, py, 16);
+            tryCandidate(px + offset, py + 0.4, px, py, 16);
+            tryCandidate(px, py + offset, px, py, 16);
+          }
+        } else if (role === 'fisher') {
+          for (let i = 0; i < chunk.cells.length; i += 2) {
+            const c = chunk.cells[i];
+            if (c.waterLevel > 0 && c.waterType !== 'none') {
+              for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const sx = c.x + ox + 0.5;
+                const sy = c.y + oy + 0.5;
+                const sc = world.getTerrainCell(c.x + ox, c.y + oy);
+                if (sc && sc.waterLevel === 0 && sc.slope <= 1) {
+                  tryCandidate(sx, sy, c.x + 0.5, c.y + 0.5, 18);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return best;
+  }
+
+  updateAnimals(dt: number, world: WorldV2, gameMinutes = 8 * 60 + 30): void {
+    const hour = Math.floor(gameMinutes / 60) % 24;
+    const timeOfDay =
+      hour >= 21 || hour < 5
+        ? 'Night'
+        : hour < 9
+        ? 'Morning'
+        : hour < 17
+        ? 'Day'
+        : 'Sunset';
+    const worldTime = { hour, timeOfDay, totalSeconds: gameMinutes * 60 };
+    const animalWorldContext = { animals: this.animals };
+    const npcWorldContext = {
+      findRoleWorkspot: (role: NPCRole, x: number, y: number) => this.findRoleWorkspotInV2(world, role, x, y),
+    };
+
+    // 1. Update Animals using Animal.updateAI (with flocking) + LivingEntity.updateMovement
+    for (const a of this.animals) {
+      if (Math.hypot(a.position.x - this.playerEntity.position.x, a.position.y - this.playerEntity.position.y) > 30) {
+        continue;
+      }
+      const prevX = a.position.x;
+      const prevY = a.position.y;
+      a.updateAI(dt, this.detector, worldTime, animalWorldContext);
+      a.updateMovement(dt, this.detector);
+      if (
+        Math.floor(prevX) !== Math.floor(a.position.x) ||
+        Math.floor(prevY) !== Math.floor(a.position.y)
+      ) {
+        const trav = world.canTraverse(Math.floor(prevX), Math.floor(prevY), Math.floor(a.position.x), Math.floor(a.position.y));
+        const blockedByWater = !a.config.isAquatic && trav.reason === 'deep_water';
+        const blockedBySolid = !trav.walkable && trav.reason !== 'deep_water';
+        if (blockedByWater || blockedBySolid) {
+          a.position.x = prevX;
+          a.position.y = prevY;
+          a.clearTarget();
+        }
+      }
+      const aCell = world.getTerrainCell(Math.floor(a.position.x), Math.floor(a.position.y));
+      (a as any).isInWater = Boolean(aCell && aCell.waterLevel > 0 && aCell.waterType !== 'none');
+      this.getEntityZ(a.id, a.position.x, a.position.y, world, dt);
+    }
+
+    // 2. Update NPCs using NPC.updateAI + LivingEntity.updateMovement (handles idle/walk/working frames)
+    for (const n of this.npcs) {
+      if (Math.hypot(n.position.x - this.playerEntity.position.x, n.position.y - this.playerEntity.position.y) > 32) {
+        continue;
+      }
+
+      // Guards & Guides actively engage nearby hostile enemies instead of swinging at empty air
+      if ((n.role === 'guard' || n.role === 'guide') && !n.combatTarget) {
+        let nearestEnemy: V2Enemy | null = null;
+        let minEDist = 6.5;
+        for (const en of this.enemies) {
+          if (en.state === 'DEAD') continue;
+          const d = Math.hypot(en.x - n.position.x, en.y - n.position.y);
+          if (d < minEDist) {
+            minEDist = d;
+            nearestEnemy = en;
+          }
+        }
+        if (nearestEnemy) {
+          n.combatTarget = { id: nearestEnemy.id, type: 'enemy', x: nearestEnemy.x, y: nearestEnemy.y };
+          n.onAttackHit = (target) => {
+            const en = this.enemies.find((e) => e.id === target.id && e.state !== 'DEAD');
+            if (!en) return;
+            en.hp -= n.attackDamage;
+            en.hurtTimer = 0.35;
+            en.frame = 0;
+            en.frameTimer = 0;
+            this.spawnVfx('vfx_glint_2', en.x, en.y - 0.3, this.getEntityZ(en.id, en.x, en.y, world), 4, 0.06, 1.4);
+            if (en.hp <= 0) {
+              en.state = 'DEAD';
+              en.deathTimer = 1.2;
+              en.frame = 0;
+              en.frameTimer = 0;
+            }
+          };
+        }
+      } else if (n.combatTarget && n.combatTarget.type === 'enemy') {
+        const en = this.enemies.find((e) => e.id === n.combatTarget?.id && e.state !== 'DEAD');
+        if (en) {
+          n.combatTarget.x = en.x;
+          n.combatTarget.y = en.y;
+        } else {
+          n.combatTarget = null;
+          n.behaviorState = 'IDLE';
+        }
+      }
+
+      const prevX = n.position.x;
+      const prevY = n.position.y;
+      n.updateAI(dt, this.detector, worldTime, npcWorldContext);
+      n.updateMovement(dt, this.detector);
+      if (
+        Math.floor(prevX) !== Math.floor(n.position.x) ||
+        Math.floor(prevY) !== Math.floor(n.position.y)
+      ) {
+        if (!world.canTraverse(Math.floor(prevX), Math.floor(prevY), Math.floor(n.position.x), Math.floor(n.position.y)).walkable) {
+          n.position.x = prevX;
+          n.position.y = prevY;
+          n.clearTarget();
+        }
+      }
+      const nz = this.getEntityZ(n.id, n.position.x, n.position.y, world, dt);
+      const ngz = this.getGroundZ(n.position.x, n.position.y, world);
+      const nvz = this.verticalVel.get(n.id) ?? 0;
+      if (Math.abs(nz - ngz) > 0.1 || Math.abs(nvz) > 0.5) {
+        n.anim.action = 'JUMP';
+      } else if (n.anim.action === 'JUMP') {
+        n.anim.action = n.movement.isMoving ? 'WALK' : 'IDLE';
+      }
+    }
+
+    // 3. Update Enemies (Goblin & Skeleton AI: Patrol, Chase, Attack, Hurt, Death)
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const en = this.enemies[i];
+      if (en.state === 'DEAD') {
+        en.deathTimer -= dt;
+        const { key, spec } = getEnemyAnimSpec(en);
+        if (en.lastAnimState !== key) {
+          en.lastAnimState = key;
+          en.frame = 0;
+          en.frameTimer = 0;
+        }
+        en.frameTimer += dt;
+        if (en.frameTimer >= spec.speed) {
+          en.frameTimer = 0;
+          en.frame = Math.min(spec.totalFrames - 1, en.frame + 1);
+        }
+        if (en.deathTimer <= 0) this.enemies.splice(i, 1);
+        continue;
+      }
+      if (en.hurtTimer > 0) en.hurtTimer = Math.max(0, en.hurtTimer - dt);
+      if (en.attackCooldown > 0) en.attackCooldown = Math.max(0, en.attackCooldown - dt);
+      if (en.attackAnimTimer && en.attackAnimTimer > 0) {
+        en.attackAnimTimer = Math.max(0, en.attackAnimTimer - dt);
+      }
+
+      const dist = Math.hypot(this.playerEntity.position.x - en.x, this.playerEntity.position.y - en.y);
+      if (dist > 36) continue;
+
+      if (dist < 7.5 && !this.isDead) {
+        const dxToPlayer = this.playerEntity.position.x - en.x;
+        if (Math.abs(dxToPlayer) > 0.01) en.facing = dxToPlayer < 0 ? 'LEFT' : 'RIGHT';
+
+        if (dist < 1.2 && en.attackCooldown <= 0) {
+          en.state = 'ATTACK';
+          const { spec } = getEnemyAnimSpec(en);
+          en.attackCooldown = 1.4;
+          en.attackAnimTimer = spec.totalFrames * spec.speed;
+          en.lastAnimState = 'ATTACK';
+          en.frame = 0;
+          en.frameTimer = 0;
+          en.vx = 0;
+          en.vy = 0;
+          if (!this.playerEntity.isGuarding) {
+            this.hurtTimer = 0.45;
+            this.playerEntity.health = Math.max(0, this.playerEntity.health - en.damage);
+            this.player.health = this.playerEntity.health;
+            if (this.playerEntity.health <= 0) {
+              this.isDead = true;
+              this.deathTimer = 2.0;
+            }
+          } else {
+            this.spawnVfx('vfx_glint_2', this.playerEntity.position.x, this.playerEntity.position.y - 0.3, this.player.z, 4, 0.06, 1.5);
+          }
+        } else if (en.attackAnimTimer && en.attackAnimTimer > 0) {
+          en.state = 'ATTACK';
+          en.vx = 0;
+          en.vy = 0;
+        } else if (dist >= 1.15) {
+          en.state = 'CHASE';
+          const ang = Math.atan2(this.playerEntity.position.y - en.y, this.playerEntity.position.x - en.x);
+          en.vx = Math.cos(ang) * en.speed;
+          en.vy = Math.sin(ang) * en.speed;
+          const nx = en.x + en.vx * dt;
+          const ny = en.y + en.vy * dt;
+          if (this.detector.isWalkable(nx, ny)) {
+            en.x = nx;
+            en.y = ny;
+          } else {
+            en.vx = 0;
+            en.vy = 0;
+          }
+        } else {
+          // Waiting in melee range for attackCooldown: stand ready instead of spamming attack swing
+          en.state = 'IDLE';
+          en.vx = 0;
+          en.vy = 0;
+        }
+      } else {
+        en.patrolTimer -= dt;
+        if (en.patrolTimer <= 0) {
+          en.patrolTimer = 2.5 + Math.random() * 2.5;
+          if (Math.random() < 0.45) {
+            en.state = 'IDLE';
+            en.vx = 0;
+            en.vy = 0;
+          } else {
+            en.state = 'PATROL';
+            const ang = Math.random() * Math.PI * 2;
+            en.vx = Math.cos(ang) * en.speed * 0.55;
+            en.vy = Math.sin(ang) * en.speed * 0.55;
+            if (Math.abs(en.vx) > 0.01) en.facing = en.vx < 0 ? 'LEFT' : 'RIGHT';
+          }
+        }
+        if (en.state === 'PATROL') {
+          const nx = en.x + en.vx * dt;
+          const ny = en.y + en.vy * dt;
+          if (this.detector.isWalkable(nx, ny)) {
+            en.x = nx;
+            en.y = ny;
+          } else {
+            en.vx = -en.vx;
+            en.vy = -en.vy;
+            if (Math.abs(en.vx) > 0.01) en.facing = en.vx < 0 ? 'LEFT' : 'RIGHT';
+          }
+        }
+      }
+
+      const { key: visualKey, spec } = getEnemyAnimSpec(en);
+      if (en.lastAnimState !== visualKey) {
+        en.lastAnimState = visualKey;
+        en.frame = 0;
+        en.frameTimer = 0;
+      }
+      en.frameTimer += dt;
+      if (en.frameTimer >= spec.speed) {
+        en.frameTimer = 0;
+        if (spec.loop) {
+          en.frame = (en.frame + 1) % spec.totalFrames;
+        } else {
+          en.frame = Math.min(spec.totalFrames - 1, en.frame + 1);
+        }
+      }
+      this.getEntityZ(en.id, en.x, en.y, world, dt);
+    }
+
+    // 4. Update Ambient Birds, VFX Particles, & HeartParticles
+    this.updateEffectsAndBirds(dt);
+  }
+
+  private updateEffectsAndBirds(dt: number): void {
+    for (const b of this.birds) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (Math.hypot(b.x - this.playerEntity.position.x, b.y - this.playerEntity.position.y) > 36) {
+        b.vx = (this.playerEntity.position.x - b.x) * 0.12;
+        b.vy = (this.playerEntity.position.y - b.y) * 0.12;
+      }
+      b.timer += dt;
+      if (b.timer >= 0.12) {
+        b.timer = 0;
+        b.frame = (b.frame + 1) % 4;
+      }
+    }
+    for (let i = this.vfx.length - 1; i >= 0; i--) {
+      const v = this.vfx[i];
+      v.timer += dt;
+      if (v.timer >= v.speed) {
+        v.timer = 0;
+        v.frame++;
+        if (v.frame >= v.totalFrames) this.vfx.splice(i, 1);
+      }
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      pt.y += pt.vy * dt;
+      if (pt.life <= 0) this.particles.splice(i, 1);
+    }
+  }
+
+  public damageNearbyEnemies(worldX: number, worldY: number, dmg = 18): boolean {
+    let hit = false;
+    for (const en of this.enemies) {
+      if (en.state === 'DEAD') continue;
+      if (Math.hypot(en.x - worldX, en.y - worldY) < 2.2 || Math.hypot(en.x - this.playerEntity.position.x, en.y - this.playerEntity.position.y) < 1.9) {
+        en.hp -= dmg;
+        en.hurtTimer = 0.35;
+        en.frame = 0;
+        const ang = Math.atan2(en.y - this.playerEntity.position.y, en.x - this.playerEntity.position.x);
+        const kx = en.x + Math.cos(ang) * 0.4;
+        const ky = en.y + Math.sin(ang) * 0.4;
+        if (this.detector.isWalkable(kx, ky)) {
+          en.x = kx;
+          en.y = ky;
+        }
+        this.spawnVfx('vfx_glint_2', en.x, en.y - 0.3, this.player.z, 4, 0.06, 1.6);
+        if (en.hp <= 0) {
+          en.state = 'DEAD';
+          en.deathTimer = 1.2;
+          en.frame = 0;
+        }
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  public upsertRemotePlayer(
+    sessionId: string,
+    name: string,
+    hairstyle: string,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    facing: 'LEFT' | 'RIGHT',
+    isSprinting: boolean,
+    world: WorldV2,
+    dt = 0.016,
+    remoteAction?: string
+  ): void {
+    let rp = this.remotePlayers.get(sessionId);
+    const cell = world.getTerrainCell(Math.floor(x), Math.floor(y));
+    const rz = cell ? (cell.waterLevel > 0 ? cell.waterLevel : cell.height) : 3;
+    const isMoving = Math.hypot(vx, vy) > 0.05;
+
+    if (!rp) {
+      const ent = new Player(this.nextEntityId++, SPECIES_CONFIGS.player, x, y, hairstyle || 'longhair');
+      (ent as any).customTitle = name || 'Explorer';
+      rp = {
+        sessionId,
+        name: name || 'Explorer',
+        hairstyle: hairstyle || 'longhair',
+        x,
+        y,
+        z: rz,
+        vx,
+        vy,
+        facing,
+        isMoving,
+        isSprinting,
+        behaviorState: isMoving ? 'WALK' : 'IDLE',
+        actionTimer: 0,
+        animTime: 0,
+        entity: ent,
+      };
+      this.remotePlayers.set(sessionId, rp);
+      this.visualZ.set(ent.id, rz);
+    } else {
+      rp.name = name || rp.name;
+      rp.hairstyle = hairstyle || rp.hairstyle;
+      rp.x = x;
+      rp.y = y;
+      rp.z = this.getEntityZ(rp.entity.id, x, y, world, dt);
+      rp.vx = vx;
+      rp.vy = vy;
+      rp.facing = facing;
+      rp.isMoving = isMoving;
+      rp.isSprinting = isSprinting;
+      rp.entity.position.x = x;
+      rp.entity.position.y = y;
+      rp.entity.hairstyle = rp.hairstyle;
+      (rp.entity as any).customTitle = rp.name;
+      rp.entity.anim.flipX = facing === 'LEFT';
+      rp.entity.movement.isMoving = isMoving;
+    }
+
+    if (rp.actionTimer > 0) {
+      rp.actionTimer = Math.max(0, rp.actionTimer - dt);
+      const act = rp.entity.anim.action || 'ATTACK';
+      const def = HUMAN_ANIMATIONS[act] || HUMAN_ANIMATIONS.ATTACK;
+      rp.entity.anim.showTool = true;
+      rp.entity.anim.frameTimer += dt;
+      if (rp.entity.anim.frameTimer >= def.speed) {
+        rp.entity.anim.frameTimer = 0;
+        rp.entity.anim.currentFrame = Math.min(def.totalFrames - 1, rp.entity.anim.currentFrame + 1);
+      }
+      if (rp.actionTimer === 0) {
+        rp.behaviorState = isMoving ? 'WALK' : 'IDLE';
+        rp.entity.anim.action = isMoving ? (isSprinting ? 'RUN' : 'WALK') : 'IDLE';
+        rp.entity.anim.currentFrame = 0;
+        rp.entity.anim.frameTimer = 0;
+      }
+    } else {
+      const validRemote = remoteAction && HUMAN_ANIMATIONS[remoteAction] ? remoteAction : null;
+      const act = validRemote || (isMoving ? (isSprinting ? 'RUN' : 'WALK') : 'IDLE');
+      const def = HUMAN_ANIMATIONS[act] || HUMAN_ANIMATIONS.IDLE;
+      if (rp.entity.anim.action !== act) {
+        rp.entity.anim.currentFrame = 0;
+        rp.entity.anim.frameTimer = 0;
+      }
+      rp.behaviorState = act === 'ATTACK' ? 'ATTACK' : isMoving ? 'WALK' : 'IDLE';
+      rp.entity.anim.action = act;
+      rp.entity.anim.showTool = true;
+      rp.entity.behaviorState = rp.behaviorState;
+      if (act === 'CARRY' && !isMoving) {
+        rp.entity.anim.currentFrame = 0;
+        rp.entity.anim.frameTimer = 0;
+      } else {
+        rp.entity.anim.frameTimer += dt;
+        if (rp.entity.anim.frameTimer >= def.speed) {
+          rp.entity.anim.frameTimer = 0;
+          rp.entity.anim.currentFrame = (rp.entity.anim.currentFrame + 1) % def.totalFrames;
+        }
+      }
+    }
+    rp.entity.behaviorState = rp.behaviorState;
+    rp.entity.updateJumpAnimation(dt);
+    this.getEntityZ(rp.entity.id, x, y, world, dt);
+  }
+
+  public triggerRemoteAction(
+    sessionId: string,
+    anim: string,
+    ax?: number,
+    ay?: number
+  ): void {
+    const rp = this.remotePlayers.get(sessionId);
+    if (!rp) return;
+    if (anim === 'JUMP') {
+      rp.entity.jump();
+      return;
+    }
+    const def = HUMAN_ANIMATIONS[anim] || HUMAN_ANIMATIONS.ATTACK;
+    rp.behaviorState = anim === 'ATTACK' ? 'ATTACK' : 'WORKING';
+    rp.actionTimer = Math.max(0.38, def.totalFrames * def.speed);
+    rp.entity.anim.action = anim;
+    rp.entity.anim.showTool = true;
+    rp.entity.behaviorState = rp.behaviorState;
+    rp.entity.anim.currentFrame = 0;
+    rp.entity.anim.frameTimer = 0;
+
+    if (anim !== 'DOING') return;
+
+    const px = ax ?? rp.x;
+    const py = ay ?? rp.y;
+    for (const a of this.animals) {
+      if (Math.hypot(a.position.x - px, a.position.y - py) < 1.8) {
+        a.triggerPetJumps();
+        a.interaction.isPetted = true;
+        a.interaction.pettedTimer = 2.0;
+        rp.entity.triggerJump(8, 0.26);
+        this.particles.push({
+          id: this.nextParticleId++,
+          x: a.position.x,
+          y: a.position.y - 0.5,
+          vx: 0,
+          vy: -0.6,
+          life: 1.2,
+          maxLife: 1.2,
+          alpha: 1,
+          scale: 1,
+          color: '#fb7185',
+          wobbleSpeed: 5,
+          wobbleAmp: 0.04,
+        });
+      }
+    }
+    for (const n of this.npcs) {
+      if (Math.hypot(n.position.x - px, n.position.y - py) < 2.0) {
+        n.currentExpression = { type: 'chat', timer: 2.5 };
+      }
+    }
+  }
+
+  public exportEntitiesSync(): {
+    animals: Array<{ id: number; sp: SpeciesType; x: number; y: number; fx: boolean; bs: string; af: number }>;
+    npcs: Array<{ id: number; role: NPCRole; x: number; y: number; fx: boolean; bs: string; af: number; ex: string | null }>;
+    enemies: Array<{ id: number; type: V2Enemy['type']; x: number; y: number; st: string; fx: string; fr: number; hp: number }>;
+  } {
+    return {
+      animals: this.animals.map((a) => ({
+        id: a.id,
+        sp: a.species,
+        x: Math.round(a.position.x * 100) / 100,
+        y: Math.round(a.position.y * 100) / 100,
+        fx: a.anim.flipX,
+        bs: a.behaviorState,
+        af: a.anim.currentFrame,
+      })),
+      npcs: this.npcs.map((n) => ({
+        id: n.id,
+        role: n.role ?? 'villager',
+        x: Math.round(n.position.x * 100) / 100,
+        y: Math.round(n.position.y * 100) / 100,
+        fx: n.anim.flipX,
+        bs: n.behaviorState,
+        af: n.anim.currentFrame,
+        ex: n.currentExpression ? n.currentExpression.type : null,
+      })),
+      enemies: this.enemies.map((e) => ({
+        id: e.id,
+        type: e.type,
+        x: Math.round(e.x * 100) / 100,
+        y: Math.round(e.y * 100) / 100,
+        st: e.state,
+        fx: e.facing,
+        fr: e.frame,
+        hp: e.hp,
+      })),
+    };
+  }
+
+  public applyEntitiesSync(
+    data: { animals?: any[]; npcs?: any[]; enemies?: any[] },
+    world: WorldV2,
+    interpolator?: { push: (id: string, x: number, y: number, vx?: number, vy?: number) => void }
+  ): void {
+    const now = Date.now();
+    if (Array.isArray(data.animals)) {
+      const byId = new Map(this.animals.map((a) => [a.id, a]));
+      const nextAnimals: Animal[] = [];
+      for (const sa of data.animals) {
+        let a = byId.get(sa.id);
+        if (!a) {
+          const cfg = SPECIES_CONFIGS[sa.sp as SpeciesType] ?? SPECIES_CONFIGS.cow;
+          a = new Animal(sa.id, cfg, sa.x, sa.y);
+          const cell = world.getTerrainCell(Math.floor(sa.x), Math.floor(sa.y));
+          this.visualZ.set(a.id, cell ? (cell.waterLevel > 0 ? cell.waterLevel : cell.height) : 3);
+        }
+        a.anim.flipX = Boolean(sa.fx);
+        a.behaviorState = sa.bs || 'IDLE';
+        a.anim.currentFrame = sa.af ?? 0;
+        if (interpolator) {
+          interpolator.push(`animal_${a.id}`, sa.x, sa.y, 0, 0);
+        } else {
+          a.position.x = sa.x;
+          a.position.y = sa.y;
+        }
+        nextAnimals.push(a);
+      }
+      this.animals = nextAnimals;
+    }
+
+    if (Array.isArray(data.npcs)) {
+      const byId = new Map(this.npcs.map((n) => [n.id, n]));
+      const nextNpcs: NPC[] = [];
+      for (const sn of data.npcs) {
+        let n = byId.get(sn.id);
+        if (!n) {
+          n = new NPC(sn.id, SPECIES_CONFIGS.villager, sn.x, sn.y, sn.x, sn.y, sn.role || 'villager');
+          const cell = world.getTerrainCell(Math.floor(sn.x), Math.floor(sn.y));
+          this.visualZ.set(n.id, cell ? (cell.waterLevel > 0 ? cell.waterLevel : cell.height) : 3);
+        }
+        n.anim.flipX = Boolean(sn.fx);
+        n.behaviorState = sn.bs || 'IDLE';
+        n.anim.currentFrame = sn.af ?? 0;
+        if (sn.ex) {
+          n.currentExpression = { type: sn.ex, timer: 1.5 };
+        } else if (n.currentExpression && now > 0) {
+          n.currentExpression = undefined;
+        }
+        if (interpolator) {
+          interpolator.push(`npc_${n.id}`, sn.x, sn.y, 0, 0);
+        } else {
+          n.position.x = sn.x;
+          n.position.y = sn.y;
+        }
+        nextNpcs.push(n);
+      }
+      this.npcs = nextNpcs;
+    }
+
+    if (Array.isArray(data.enemies)) {
+      const byId = new Map(this.enemies.map((e) => [e.id, e]));
+      const nextEnemies: V2Enemy[] = [];
+      for (const se of data.enemies) {
+        let e = byId.get(se.id);
+        if (!e) {
+          e = {
+            id: se.id,
+            type: se.type || 'goblin',
+            x: se.x,
+            y: se.y,
+            vx: 0,
+            vy: 0,
+            hp: se.hp ?? 35,
+            maxHp: 45,
+            speed: 2.2,
+            damage: 8,
+            state: se.st || 'IDLE',
+            patrolTimer: 1,
+            attackCooldown: 0,
+            hurtTimer: 0,
+            deathTimer: 0,
+            facing: se.fx || 'LEFT',
+            frame: se.fr ?? 0,
+            frameTimer: 0,
+          };
+          const cell = world.getTerrainCell(Math.floor(se.x), Math.floor(se.y));
+          this.visualZ.set(e.id, cell ? cell.height : 3);
+        }
+        e.state = se.st || 'IDLE';
+        e.facing = se.fx || 'LEFT';
+        e.frame = se.fr ?? 0;
+        e.hp = se.hp ?? e.hp;
+        if (interpolator) {
+          interpolator.push(`enemy_${e.id}`, se.x, se.y, 0, 0);
+        } else {
+          e.x = se.x;
+          e.y = se.y;
+        }
+        nextEnemies.push(e);
+      }
+      this.enemies = nextEnemies;
+    }
+  }
+
+  public updateGuestEntities(
+    dt: number,
+    world: WorldV2,
+    interpolator: {
+      getInterpolatedEntity: (id: string, cx: number, cy: number, dt: number) => { x: number; y: number; isMoving: boolean };
+    }
+  ): void {
+    for (const a of this.animals) {
+      const res = interpolator.getInterpolatedEntity(`animal_${a.id}`, a.position.x, a.position.y, dt);
+      a.position.x = res.x;
+      a.position.y = res.y;
+      a.movement.isMoving = res.isMoving;
+      a.updateJumpAnimation(dt);
+      this.getEntityZ(a.id, a.position.x, a.position.y, world, dt);
+    }
+    for (const n of this.npcs) {
+      const res = interpolator.getInterpolatedEntity(`npc_${n.id}`, n.position.x, n.position.y, dt);
+      n.position.x = res.x;
+      n.position.y = res.y;
+      n.movement.isMoving = res.isMoving;
+      const nz = this.getEntityZ(n.id, n.position.x, n.position.y, world, dt);
+      const ngz = this.getGroundZ(n.position.x, n.position.y, world);
+      const nvz = this.verticalVel.get(n.id) ?? 0;
+      if (Math.abs(nz - ngz) > 0.1 || Math.abs(nvz) > 0.5) {
+        n.anim.action = 'JUMP';
+      } else if (n.anim.action === 'JUMP') {
+        n.anim.action = n.movement.isMoving ? 'WALK' : 'IDLE';
+      }
+    }
+    for (const e of this.enemies) {
+      const res = interpolator.getInterpolatedEntity(`enemy_${e.id}`, e.x, e.y, dt);
+      e.x = res.x;
+      e.y = res.y;
+      this.getEntityZ(e.id, e.x, e.y, world, dt);
+    }
+    this.updateEffectsAndBirds(dt);
+  }
+}

@@ -18,6 +18,7 @@ export class AssetManagerV2 {
   private soil00Img: HTMLImageElement | null = null;
   private soil04Img: HTMLImageElement | null = null;
   private wheat05Img: HTMLImageElement | null = null;
+  private stripCache = new Map<string, HTMLImageElement>();
   private canvasCache = new Map<string, HTMLCanvasElement>();
   private loaded = false;
 
@@ -104,6 +105,88 @@ export class AssetManagerV2 {
     this.topStoneMountainImg = topStoneMountain;
     this.soil04Img = soil04;
     this.wheat05Img = wheat05;
+
+    // Load animal & human animation strips in parallel
+    const stripPaths: Record<string, string> = {
+      animal_cow: '/assets/animals/spr_deco_cow_strip4.png',
+      animal_sheep: '/assets/animals/spr_deco_sheep_01_strip4.png',
+      animal_pig: '/assets/animals/spr_deco_pig_01_strip4.png',
+      animal_chicken: '/assets/animals/spr_deco_chicken_01_strip4.png',
+      animal_duck: '/assets/animals/spr_deco_duck_01_strip4.png',
+      animal_bird: '/assets/animals/spr_deco_bird_01_strip4.png',
+      human_base_idle: '/assets/characters/human/idle/base_idle_strip9.png',
+      human_base_walk: '/assets/characters/human/walking/base_walk_strip8.png',
+      human_base_run: '/assets/characters/human/run/base_run_strip8.png',
+      human_base_axe: '/assets/characters/human/axe/base_axe_strip10.png',
+      human_base_mining: '/assets/characters/human/mining/base_mining_strip10.png',
+      human_base_dig: '/assets/characters/human/dig/base_dig_strip13.png',
+      human_base_attack: '/assets/characters/human/attack/base_attack_strip10.png',
+      human_curlyhair_idle: '/assets/characters/human/idle/curlyhair_idle_strip9.png',
+      human_curlyhair_walk: '/assets/characters/human/walking/curlyhair_walk_strip8.png',
+      human_curlyhair_run: '/assets/characters/human/run/curlyhair_run_strip8.png',
+      human_longhair_idle: '/assets/characters/human/idle/longhair_idle_strip9.png',
+      human_longhair_walk: '/assets/characters/human/walking/longhair_walk_strip8.png',
+      human_longhair_run: '/assets/characters/human/run/longhair_run_strip8.png',
+      human_shorthair_idle: '/assets/characters/human/idle/shorthair_idle_strip9.png',
+      human_shorthair_walk: '/assets/characters/human/walking/shorthair_walk_strip8.png',
+      human_shorthair_run: '/assets/characters/human/run/shorthair_run_strip8.png',
+      human_spikeyhair_idle: '/assets/characters/human/idle/spikeyhair_idle_strip9.png',
+      human_spikeyhair_walk: '/assets/characters/human/walking/spikeyhair_walk_strip8.png',
+      human_spikeyhair_run: '/assets/characters/human/run/spikeyhair_run_strip8.png',
+      human_bowlhair_idle: '/assets/characters/human/idle/bowlhair_idle_strip9.png',
+      human_bowlhair_walk: '/assets/characters/human/walking/bowlhair_walk_strip8.png',
+      human_mophair_idle: '/assets/characters/human/idle/mophair_idle_strip9.png',
+      human_mophair_walk: '/assets/characters/human/walking/mophair_walk_strip8.png',
+      human_tools_axe: '/assets/characters/human/axe/tools_axe_strip10.png',
+      human_tools_mining: '/assets/characters/human/mining/tools_mining_strip10.png',
+      human_tools_dig: '/assets/characters/human/dig/tools_dig_strip13.png',
+      human_tools_attack: '/assets/characters/human/attack/tools_attack_strip10.png',
+      crop_wheat: '/assets/crops/wheat_04.png',
+      crop_carrot: '/assets/crops/carrot_04.png',
+      crop_potato: '/assets/crops/potato_04.png',
+      crop_pumpkin: '/assets/crops/pumpkin_04.png',
+      crop_cabbage: '/assets/crops/cabbage_04.png',
+      crop_cauliflower: '/assets/crops/cauliflower_04.png',
+      crop_kale: '/assets/crops/kale_04.png',
+      crop_parsnip: '/assets/crops/parsnip_04.png',
+      crop_radish: '/assets/crops/radish_04.png',
+      crop_beetroot: '/assets/crops/beetroot_04.png',
+      crop_sunflower: '/assets/crops/sunflower_04.png',
+      deco_windmill: '/assets/other/spr_deco_windmill_withshadow_strip9.png',
+      deco_windmill_blades: '/assets/other/spr_deco_windmill_strip9.png',
+      deco_windmill_shadow: '/assets/other/spr_deco_windmillshadow_strip9.png',
+      deco_coracle: '/assets/other/spr_deco_coracle_land.png',
+      deco_coracle_water: '/assets/other/spr_deco_coracle_strip4.png',
+      animal_blinking: '/assets/animals/spr_deco_blinking_strip12.png',
+      mush_red_strip: '/assets/plants/spr_deco_mushroom_red_01_strip4.png',
+      mush_blue_strip: '/assets/plants/spr_deco_mushroom_blue_01_strip4.png',
+      vfx_fire_1: '/assets/vfx/spr_deco_fire_01_strip4.png',
+      vfx_fire_2: '/assets/vfx/spr_deco_fire_02_strip4.png',
+      vfx_smoke_1: '/assets/vfx/chimneysmoke_01_strip30.png',
+      vfx_smoke_2: '/assets/vfx/chimneysmoke_02_strip30.png',
+      vfx_dust_run: '/assets/vfx/dust/dust_run_strip8.png',
+      vfx_dust_land: '/assets/vfx/dust/dust_land_strip6.png',
+      vfx_dust_general: '/assets/vfx/dust/dust_general_strip8.png',
+      vfx_glint_1: '/assets/vfx/glint/spr_deco_glint_01_strip6.png',
+      vfx_glint_2: '/assets/vfx/glint/spr_deco_glint_02_strip4.png',
+      goblin_idle: '/assets/characters/goblin/spr_idle_strip9.png',
+      goblin_walk: '/assets/characters/goblin/spr_walk_strip8.png',
+      goblin_run: '/assets/characters/goblin/spr_run_strip8.png',
+      goblin_attack: '/assets/characters/goblin/spr_attack_strip10.png',
+      goblin_hurt: '/assets/characters/goblin/spr_hurt_strip8.png',
+      goblin_death: '/assets/characters/goblin/spr_death_strip13.png',
+      skeleton_idle: '/assets/characters/skeleton/skeleton_idle_strip6.png',
+      skeleton_walk: '/assets/characters/skeleton/skeleton_walk_strip8.png',
+      skeleton_attack: '/assets/characters/skeleton/skeleton_attack_strip7.png',
+      skeleton_hurt: '/assets/characters/skeleton/skeleton_hurt_strip7.png',
+      skeleton_death: '/assets/characters/skeleton/skeleton_death_strip10.png',
+    };
+    await Promise.all(
+      Object.entries(stripPaths).map(async ([k, path]) => {
+        const im = await loadImg(path);
+        if (im.width > 0) this.stripCache.set(k, im);
+      })
+    );
 
     this.generateProceduralVariants();
     this.loaded = true;
@@ -193,21 +276,64 @@ export class AssetManagerV2 {
       stone_tile_01: { img: "tileset", x: 720, y: 32, w: 16, h: 16 },
       cobble_c: { img: "tileset", x: 720, y: 32, w: 16, h: 16 },
 
-      // Deciduous green trees & bushes from trees_and_bushes.png
-      tree_01: { img: "trees", x: 10, y: 10, w: 50, h: 57 },
-      tree_02: { img: "trees", x: 73, y: 10, w: 48, h: 57 },
-      tree_03: { img: "trees", x: 131, y: 11, w: 51, h: 56 },
-      tree_04: { img: "trees", x: 10, y: 75, w: 49, h: 52 },
-      tree_05: { img: "trees", x: 73, y: 75, w: 49, h: 52 },
+      // Sunnyside World Asset Pack animated trees (only spr_deco_tree_01_strip4 & spr_deco_tree_02_strip4)
+      tree_01: { img: "conifer1", x: 0, y: 0, w: 32, h: 34 },
+      tree_02: { img: "conifer2", x: 0, y: 0, w: 28, h: 43 },
+      tree_03: { img: "conifer1", x: 0, y: 0, w: 32, h: 34 },
+      tree_04: { img: "conifer1", x: 0, y: 0, w: 32, h: 34 },
+      tree_05: { img: "conifer2", x: 0, y: 0, w: 28, h: 43 },
 
-      bush_01: { img: "trees", x: 133, y: 84, w: 46, h: 42 },
-      bush_02: { img: "trees", x: 12, y: 139, w: 47, h: 44 },
-      bush_03: { img: "trees", x: 72, y: 138, w: 48, h: 44 },
-      bush_04: { img: "trees", x: 133, y: 135, w: 48, h: 47 },
+      bush_01: { img: "tileset", x: 788, y: 22, w: 24, h: 21 },
+      bush_02: { img: "tileset", x: 788, y: 54, w: 24, h: 21 },
+      bush_03: { img: "tileset", x: 788, y: 86, w: 24, h: 21 },
+      bush_04: { img: "tileset", x: 788, y: 54, w: 24, h: 21 },
 
-      // Conifers
+      // Asset-pack animated trees
       conifer_01: { img: "conifer1", x: 0, y: 0, w: 32, h: 34 },
       conifer_02: { img: "conifer2", x: 0, y: 0, w: 28, h: 43 },
+
+      // Ready-made pitched-roof cottages/houses from public/houses.png (exact non-transparent bounds)
+      house_01: { img: "houses", x: 89, y: 50, w: 215, h: 204 },
+      house_02: { img: "houses", x: 435, y: 72, w: 292, h: 181 },
+      house_03: { img: "houses", x: 873, y: 38, w: 179, h: 212 },
+      house_04: { img: "houses", x: 1186, y: 60, w: 274, h: 197 },
+      house_05: { img: "houses", x: 74, y: 270, w: 228, h: 210 },
+      house_06: { img: "houses", x: 444, y: 307, w: 280, h: 174 },
+      house_07: { img: "houses", x: 854, y: 273, w: 227, h: 206 },
+      house_08: { img: "houses", x: 1198, y: 303, w: 254, h: 180 },
+      house_09: { img: "houses", x: 80, y: 490, w: 208, h: 212 },
+      house_10: { img: "houses", x: 445, y: 524, w: 283, h: 181 },
+      house_11: { img: "houses", x: 877, y: 486, w: 182, h: 218 },
+      house_12: { img: "houses", x: 1198, y: 545, w: 258, h: 158 },
+      house_13: { img: "houses", x: 67, y: 734, w: 240, h: 227 },
+      house_14: { img: "houses", x: 457, y: 769, w: 262, h: 198 },
+      house_15: { img: "houses", x: 841, y: 734, w: 231, h: 232 },
+      house_16: { img: "houses", x: 1212, y: 787, w: 261, h: 181 },
+
+      // Sunnyside World Village, Farm, Smithy & Plaza Props (from spr_tileset_sunnysideworld_16px.png)
+      sunnyside_statue: { img: "tileset", x: 704, y: 292, w: 38, h: 55 },
+      sunnyside_well_roofed: { img: "tileset", x: 640, y: 295, w: 35, h: 50 },
+      sunnyside_well_stone: { img: "tileset", x: 598, y: 311, w: 20, h: 25 },
+      sunnyside_campfire: { img: "tileset", x: 596, y: 343, w: 23, h: 20 },
+      sunnyside_anvil: { img: "tileset", x: 598, y: 290, w: 22, h: 14 },
+      sunnyside_trough: { img: "tileset", x: 595, y: 270, w: 37, h: 18 },
+      sunnyside_forge: { img: "tileset", x: 628, y: 272, w: 19, h: 32 },
+      sunnyside_barrel_1: { img: "tileset", x: 612, y: 256, w: 16, h: 14 },
+      sunnyside_barrel_2: { img: "tileset", x: 628, y: 256, w: 16, h: 14 },
+      sunnyside_barrel_tools: { img: "tileset", x: 658, y: 252, w: 13, h: 18 },
+      sunnyside_crate_stack: { img: "tileset", x: 568, y: 144, w: 22, h: 34 },
+      sunnyside_crate_double: { img: "tileset", x: 624, y: 144, w: 20, h: 32 },
+      sunnyside_crate_single: { img: "tileset", x: 642, y: 152, w: 14, h: 24 },
+      sunnyside_dock: { img: "tileset", x: 633, y: 80, w: 29, h: 34 },
+      sunnyside_fence_post: { img: "tileset", x: 624, y: 50, w: 12, h: 11 },
+      sunnyside_fence_h: { img: "tileset", x: 614, y: 1, w: 26, h: 10 },
+      sunnyside_grave_1: { img: "tileset", x: 691, y: 241, w: 15, h: 12 },
+      sunnyside_grave_2: { img: "tileset", x: 706, y: 241, w: 13, h: 12 },
+      sunnyside_grave_3: { img: "tileset", x: 737, y: 240, w: 13, h: 13 },
+      sunnyside_minecart: { img: "tileset", x: 705, y: 106, w: 17, h: 20 },
+      sunnyside_bush_plain: { img: "tileset", x: 788, y: 22, w: 24, h: 21 },
+      sunnyside_bush_berry: { img: "tileset", x: 788, y: 54, w: 24, h: 21 },
+      sunnyside_bush_orange: { img: "tileset", x: 788, y: 86, w: 24, h: 21 },
     };
 
     return CROPS[cropId] ?? null;
@@ -234,46 +360,12 @@ export class AssetManagerV2 {
     return this.canvasCache.get(variantId) ?? null;
   }
 
+  getStrip(stripId: string): HTMLImageElement | null {
+    return this.stripCache.get(stripId) ?? null;
+  }
+
   private generateProceduralVariants(): void {
-    if (!this.tilesetImg || !this.treesImg) return;
-
-    // 1. Autumn Foliage Trees (Vibrant Orange, Fiery Red, Golden Yellow)
-    this.createTintedTree("tree_autumn_orange", "tree_01", (r, g, b) => {
-      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-      return [
-        Math.min(255, lum * 255 + 50),
-        Math.min(255, lum * 140 + 20),
-        Math.min(255, lum * 30),
-      ];
-    });
-
-    this.createTintedTree("tree_autumn_red", "tree_03", (r, g, b) => {
-      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-      return [
-        Math.min(255, lum * 240 + 60),
-        Math.min(255, lum * 40),
-        Math.min(255, lum * 30),
-      ];
-    });
-
-    this.createTintedTree("tree_autumn_yellow", "tree_02", (r, g, b) => {
-      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-      return [
-        Math.min(255, lum * 255 + 50),
-        Math.min(255, lum * 210 + 35),
-        Math.min(255, lum * 45),
-      ];
-    });
-
-    // 2. Enchanted / Mystical Purple Trees & Grass for Crystal Grove
-    this.createTintedTree("tree_purple", "tree_01", (r, g, b) => {
-      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-      return [
-        Math.min(255, lum * 190 + 60),
-        Math.min(255, lum * 45 + 10),
-        Math.min(255, lum * 240 + 45),
-      ];
-    });
+    if (!this.tilesetImg) return;
 
     this.createTintedVariant("magic_grass", "grass_textured_01", (r, g, b) => {
       const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
@@ -281,16 +373,6 @@ export class AssetManagerV2 {
         Math.min(255, lum * 140 + 60),
         Math.min(255, lum * 45 + 20),
         Math.min(255, lum * 185 + 55),
-      ];
-    });
-
-    // 3. Swamp Willow Tree & Swamp Grass
-    this.createTintedTree("tree_swamp", "tree_05", (r, g, b) => {
-      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-      return [
-        Math.min(255, lum * 70 + 20),
-        Math.min(255, lum * 115 + 25),
-        Math.min(255, lum * 65 + 15),
       ];
     });
 
@@ -725,49 +807,6 @@ export class AssetManagerV2 {
     }
   }
 
-  private createTintedTree(
-    variantId: string,
-    sourceCropId: string,
-    tintFn: (r: number, g: number, b: number) => [number, number, number],
-  ): void {
-    const crop = this.getCrop(sourceCropId);
-    if (!crop || !this.treesImg) return;
-
-    const canvas = document.createElement("canvas");
-    canvas.width = crop.w;
-    canvas.height = crop.h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.drawImage(
-      this.treesImg,
-      crop.x,
-      crop.y,
-      crop.w,
-      crop.h,
-      0,
-      0,
-      crop.w,
-      crop.h,
-    );
-    const imgData = ctx.getImageData(0, 0, crop.w, crop.h);
-    const d = imgData.data;
-
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] < 15) continue;
-      const isGreenLeaf = d[i + 1] > d[i] && d[i + 1] > d[i + 2];
-      if (isGreenLeaf) {
-        const [nr, ng, nb] = tintFn(d[i], d[i + 1], d[i + 2]);
-        d[i] = nr;
-        d[i + 1] = ng;
-        d[i + 2] = nb;
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    this.canvasCache.set(variantId, canvas);
-  }
-
   private createCliffFaces(): void {
     // Generate authentic 32x32 multi-column stratified rock cliff walls matching reference art
     this.createCliffFaceTexture("cliff_face_center", "standard", "center");
@@ -973,24 +1012,41 @@ export class AssetManagerV2 {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    ctx.fillStyle = "#5c381e";
-    ctx.beginPath();
-    ctx.ellipse(12, 14, 10, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Dark pixel-art outline & flared roots (organic rounded silhouette)
+    ctx.fillStyle = "#2b1709";
+    ctx.fillRect(6, 4, 12, 2);
+    ctx.fillRect(5, 5, 14, 10);
+    ctx.fillRect(4, 12, 16, 4);
+    ctx.fillRect(2, 14, 20, 3);
+    ctx.fillRect(8, 16, 8, 2);
 
-    ctx.fillStyle = "#7a4b27";
-    ctx.fillRect(4, 7, 16, 7);
+    // Bark body with vertical ridges & root flare
+    ctx.fillStyle = "#6e4020";
+    ctx.fillRect(6, 8, 12, 7);
+    ctx.fillRect(4, 13, 16, 3);
+    ctx.fillStyle = "#8a532c";
+    ctx.fillRect(7, 9, 2, 6);
+    ctx.fillRect(12, 9, 3, 6);
+    ctx.fillRect(5, 14, 3, 2);
+    ctx.fillStyle = "#4d2b13";
+    ctx.fillRect(10, 9, 2, 6);
+    ctx.fillRect(16, 9, 2, 6);
+    ctx.fillRect(9, 15, 3, 2);
 
-    ctx.fillStyle = "#c79d67";
-    ctx.beginPath();
-    ctx.ellipse(12, 7, 8, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Rounded oval sunlit wood cut top with concentric rings
+    ctx.fillStyle = "#d9ae76";
+    ctx.fillRect(7, 5, 10, 4);
+    ctx.fillRect(6, 6, 12, 2);
+    ctx.fillStyle = "#b8874f";
+    ctx.fillRect(8, 6, 8, 2);
+    ctx.fillStyle = "#8c5f32";
+    ctx.fillRect(10, 6, 4, 1);
 
-    ctx.strokeStyle = "#a67c48";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(12, 7, 5, 2.5, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    // Mossy root accent
+    ctx.fillStyle = "#4f8f2d";
+    ctx.fillRect(3, 14, 4, 2);
+    ctx.fillStyle = "#70b543";
+    ctx.fillRect(4, 13, 2, 1);
 
     this.canvasCache.set(id, canvas);
   }
@@ -1002,21 +1058,34 @@ export class AssetManagerV2 {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    ctx.fillStyle = "rgba(0,0,0,0.3)";
-    ctx.fillRect(4, 11, 28, 5);
+    // Soft shadow
+    ctx.fillStyle = "rgba(10, 18, 12, 0.28)";
+    ctx.fillRect(3, 12, 30, 4);
 
-    ctx.fillStyle = "#6e4324";
-    ctx.fillRect(5, 5, 25, 9);
-    ctx.fillStyle = "#8a5630";
-    ctx.fillRect(5, 6, 25, 4);
+    // Dark pixel-art outline
+    ctx.fillStyle = "#2b1709";
+    ctx.fillRect(4, 4, 28, 10);
 
-    ctx.fillStyle = "#c79d67";
-    ctx.beginPath();
-    ctx.ellipse(30, 9.5, 4, 4.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#996e3d";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    // Bark body & ridges
+    ctx.fillStyle = "#6e4020";
+    ctx.fillRect(5, 5, 22, 8);
+    ctx.fillStyle = "#8c5630";
+    ctx.fillRect(5, 6, 22, 3);
+    ctx.fillStyle = "#4d2b13";
+    ctx.fillRect(9, 7, 7, 1);
+    ctx.fillRect(18, 10, 6, 1);
+
+    // Cut log end cross-section
+    ctx.fillStyle = "#d9ae76";
+    ctx.fillRect(27, 5, 4, 8);
+    ctx.fillStyle = "#b8874f";
+    ctx.fillRect(28, 7, 2, 4);
+
+    // Mossy patch on top
+    ctx.fillStyle = "#4f8f2d";
+    ctx.fillRect(12, 4, 6, 2);
+    ctx.fillStyle = "#70b543";
+    ctx.fillRect(13, 4, 3, 1);
 
     this.canvasCache.set(id, canvas);
   }
@@ -1233,34 +1302,45 @@ export class AssetManagerV2 {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    ctx.fillStyle = "#4c1d95";
-    ctx.beginPath();
-    ctx.ellipse(10, 19, 8, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // 16-bit pixel-art amethyst crystal cluster
+    // Base shadow & outline
+    ctx.fillStyle = "#2e1065";
+    ctx.fillRect(4, 17, 12, 4);
+    ctx.fillRect(2, 14, 16, 4);
 
-    ctx.fillStyle = "#c084fc";
-    ctx.beginPath();
-    ctx.moveTo(10, 2);
-    ctx.lineTo(13, 18);
-    ctx.lineTo(7, 18);
-    ctx.closePath();
-    ctx.fill();
+    // Tall center shard outline
+    ctx.fillRect(8, 3, 4, 15);
+    ctx.fillRect(7, 5, 6, 13);
+    // Left shard outline
+    ctx.fillRect(3, 9, 5, 9);
+    // Right shard outline
+    ctx.fillRect(12, 10, 5, 8);
 
+    // Center shard body (dark facet + bright facet + highlight)
+    ctx.fillStyle = "#7e22ce";
+    ctx.fillRect(8, 5, 4, 12);
     ctx.fillStyle = "#a855f7";
-    ctx.beginPath();
-    ctx.moveTo(5, 7);
-    ctx.lineTo(8, 18);
-    ctx.lineTo(2, 18);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fillRect(8, 5, 2, 12);
+    ctx.fillStyle = "#d8b4fe";
+    ctx.fillRect(9, 4, 2, 9);
+    ctx.fillStyle = "#faf5ff";
+    ctx.fillRect(9, 5, 1, 4);
 
+    // Left shard body
+    ctx.fillStyle = "#6b21a8";
+    ctx.fillRect(4, 10, 3, 7);
+    ctx.fillStyle = "#c084fc";
+    ctx.fillRect(4, 10, 1, 6);
     ctx.fillStyle = "#f3e8ff";
-    ctx.beginPath();
-    ctx.moveTo(15, 8);
-    ctx.lineTo(17, 18);
-    ctx.lineTo(12, 18);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fillRect(4, 10, 1, 2);
+
+    // Right shard body
+    ctx.fillStyle = "#7e22ce";
+    ctx.fillRect(13, 11, 3, 6);
+    ctx.fillStyle = "#c084fc";
+    ctx.fillRect(13, 11, 1, 5);
+    ctx.fillStyle = "#faf5ff";
+    ctx.fillRect(13, 11, 1, 2);
 
     this.canvasCache.set(id, canvas);
   }
@@ -1724,7 +1804,8 @@ export class AssetManagerV2 {
 
     for (const theme of themes) {
       for (let row = 0; row < 3; row++) {
-        const srcY = row === 0 ? 12 : row === 1 ? 48 : 88;
+        // Use pure stratified rock rows (48, 68, 88) — no green moss strip on top edge
+        const srcY = row === 0 ? 48 : row === 1 ? 68 : 88;
         for (let col = 0; col < 4; col++) {
           const c = document.createElement("canvas");
           c.width = 32;
@@ -1828,23 +1909,96 @@ export class AssetManagerV2 {
       this.canvasCache.set(id, c);
     };
 
-    cacheImg(this.topGrassLushImg, "top_grass_lush");
-    cacheImg(this.topGrassAutumnImg, "top_grass_autumn");
-    cacheImg(this.topGrassLushImg, "top_turf_swamp", (_r, _g, _b, lum) => [
-      18 + lum * 45,
-      44 + lum * 64,
-      26 + lum * 44,
-    ]);
-    cacheImg(this.topGrassLushImg, "top_turf_crystal", (_r, _g, _b, lum) => [
-      68 + lum * 95,
-      22 + lum * 45,
-      128 + lum * 115,
-    ]);
-    cacheImg(this.topGrassLushImg, "top_snow", (_r, _g, _b, lum) => [
-      190 + lum * 62,
-      208 + lum * 46,
-      228 + lum * 27,
-    ]);
+    // Build 128x128 seamless lush grass directly from Sunnyside tileset (32,16) + grass_textured_01..06
+    const buildSunnysideGrassBase = (): HTMLCanvasElement | null => {
+      if (!this.tilesetImg || this.tilesetImg.width === 0) return null;
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext("2d");
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = false;
+      const grassCoords: Array<[number, number]> = [
+        [32, 16], // plain base grass (dominant)
+        [32, 16],
+        [32, 16],
+        [32, 16],
+        [16, 32], // grass_textured_01
+        [32, 32], // grass_textured_02
+        [48, 32], // grass_textured_03
+        [64, 32], // grass_textured_04
+        [80, 32], // grass_textured_05
+        [96, 32], // grass_textured_06
+      ];
+      for (let ty = 0; ty < 4; ty++) {
+        for (let tx = 0; tx < 4; tx++) {
+          const h = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+          const [sx, sy] = grassCoords[h % grassCoords.length];
+          ctx.drawImage(this.tilesetImg, sx, sy, 16, 16, tx * 32, ty * 32, 32, 32);
+        }
+      }
+      return c;
+    };
+
+    const cacheCanvasVariant = (
+      src: HTMLCanvasElement | null,
+      id: string,
+      remap?: (
+        r: number,
+        g: number,
+        b: number,
+        lum: number,
+      ) => [number, number, number],
+    ) => {
+      if (!src) return;
+      const c = document.createElement("canvas");
+      c.width = src.width;
+      c.height = src.height;
+      const ctx = c.getContext("2d");
+      if (!ctx) return;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(src, 0, 0);
+      if (remap) {
+        const imgData = ctx.getImageData(0, 0, c.width, c.height);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] < 10) continue;
+          const lum =
+            (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+          const [nr, ng, nb] = remap(d[i], d[i + 1], d[i + 2], lum);
+          d[i] = Math.max(0, Math.min(255, nr));
+          d[i + 1] = Math.max(0, Math.min(255, ng));
+          d[i + 2] = Math.max(0, Math.min(255, nb));
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+      this.canvasCache.set(id, c);
+    };
+
+    const sunnysideGrass = buildSunnysideGrassBase();
+    cacheCanvasVariant(sunnysideGrass, "top_grass_lush");
+    // Recolor the exact Sunnyside grass asset for each biome while preserving blade contrast
+    cacheCanvasVariant(sunnysideGrass, "top_grass_autumn", (r, g) => {
+      // Distinguish highlight blade (r>120), base grass (g>190), and shadow blade (g<185)
+      if (r > 120) return [205, 178, 72];
+      if (g < 185) return [134, 114, 42];
+      return [172, 152, 54];
+    });
+    cacheCanvasVariant(sunnysideGrass, "top_turf_swamp", (r, g) => {
+      if (r > 120) return [82, 138, 86];
+      if (g < 185) return [44, 88, 58];
+      return [62, 114, 72];
+    });
+    cacheCanvasVariant(sunnysideGrass, "top_turf_crystal", (r, g) => {
+      if (r > 120) return [144, 102, 198];
+      if (g < 185) return [84, 52, 132];
+      return [112, 74, 164];
+    });
+    cacheCanvasVariant(sunnysideGrass, "top_snow", (r, g) => {
+      if (r > 120) return [242, 248, 255];
+      if (g < 185) return [186, 206, 228];
+      return [218, 232, 245];
+    });
 
     cacheImg(this.topSandBeachImg, "top_sand_beach");
     cacheImg(this.topSandBeachImg, "top_sand_desert", (_r, _g, _b, lum) => [

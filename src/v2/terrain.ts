@@ -1,3 +1,4 @@
+import { getDistanceToNearestRealmVillage } from './realm';
 import { domainWarp2D, fbm2D, ridgedFbm2D, SeedStreams } from './rng';
 import { BiomeType, BlockType, SlopeClass, TerrainCell } from './types';
 
@@ -63,6 +64,17 @@ export function sampleElevation(
   } else {
     finalHeight = 14;
   }
+
+  // Original-game Realm Village continental plateau & organic border blend
+  const { village, organicDist } = getDistanceToNearestRealmVillage(x, y, streams.terrain);
+  if (organicDist < 26) {
+    finalHeight = village.padZ;
+  } else if (organicDist < 42) {
+    const t = (organicDist - 26) / 16;
+    const smoothT = t * t * (3 - 2 * t);
+    finalHeight = Math.round((1 - smoothT) * village.padZ + smoothT * Math.max(3, finalHeight));
+  }
+
   return { height: finalHeight, isRavine };
 }
 
@@ -103,7 +115,6 @@ export function classifyBiome(
   if (moisture > 0.65 && temperature > 0.58) return 'swamp_ruins';
   if (moisture > 0.55 && temperature < 0.40) return 'crystal_grove';
   if (temperature < 0.48) return 'autumn_forest';
-  if (height >= 5 && temperature > 0.50 && moisture > 0.45) return 'farmland_plateau';
   return 'lush_meadow';
 }
 
