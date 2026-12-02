@@ -1,18 +1,18 @@
 import {
-  insertCoin,
-  isHost,
-  myPlayer,
-  onPlayerJoin,
-  getRoomCode,
-  setState,
-  getState,
-  waitForState,
-  RPC,
-  Joystick,
-  PlayerState,
-} from "playroomkit";
+  joinRoom,
+  type JsonValue,
+  type MessageAction,
+  type Room,
+  type SharedState,
+  type UserState,
+} from "trystero";
 import { SnapshotInterpolation } from "@geckos.io/snapshot-interpolation";
 import { SPRINT_SPEED, WALK_SPEED, SWIM_MULTIPLIER } from "../game/MovementConstants";
+
+const TRYSTERO_APP_ID = "sunnyside-rts-v2-p2p";
+const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const POS_SEND_INTERVAL_MS = 33;
+const JOIN_WORLD_TIMEOUT_MS = 25000;
 
 export type SnapshotPlayer = {
   sessionId: string;
@@ -50,6 +50,53 @@ export type Snapshot = {
   players: SnapshotPlayer[];
   serverTimeMs?: number;
 };
+
+type PlayerProfile = {
+  name: string;
+  hairstyle: string;
+};
+
+type WorldMeta = {
+  seed: number;
+  hostPeerId: string;
+  seq: number;
+};
+
+type PlayerPosPayload = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  isSprinting: boolean;
+  direction: string;
+  facing: "LEFT" | "RIGHT";
+  isMoving: boolean;
+  seq: number;
+  dt: number;
+  time: number;
+  health?: number;
+  hunger?: number;
+  stamina?: number;
+  activeHeldItem?: string | null;
+  activeHotbarIndex?: number;
+  behaviorState?: string;
+  animFrame?: number;
+};
+
+type WireActionPayload = {
+  type: string;
+  actionId?: string;
+  sessionId?: string;
+  [key: string]: JsonValue | undefined;
+};
+
+function generateRoomCode(length = 5): string {
+  let code = "";
+  for (let i = 0; i < length; i++) {
+    code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+  }
+  return code;
+}
 
 /**
  * Jitter Removal via @geckos.io/snapshot-interpolation.
@@ -257,13 +304,10 @@ export class ClientPrediction {
 }
 
 /**
- * Option B: Zero-Backend WebRTC-First Architecture via PlayroomKit & @geckos.io/snapshot-interpolation.
- * - Static Hosting (Cloudflare Pages): 100% client-side zero-backend multiplayer.
- * - PlayroomKit: Lobby UI, room management, automatic host assignment (isHost()).
- * - WebRTC-First Fast Movement: player.setState("pos", {...}, false) for lowest latency unreliable streaming.
- * - Automatic WebSocket Fallback: Handled transparently by Playroom if WebRTC fails.
- * - WebSockets for Critical Events: reliable = true for seeds, scores, picks, structures, and RPC.
- * - Mobile Controls: Playroom Joystick touch dpad & buttons on screen.
+ * Zero-Backend Peer-to-Peer WebRTC Multiplayer via Trystero & @geckos.io/snapshot-interpolation.
+ * - Static Hosting: 100% client-side zero-backend multiplayer (uses decentralized Nostr signaling relays).
+ * - Direct WebRTC DataChannels: Encrypted peer-to-peer transport for player positions, actions, and world state.
+ * - Automatic Host Election & Migration: Deterministic host assignment via synced worldMeta state.
  */
 export class NetworkClient {
   public connectionState: "DISCONNECTED" | "CONNECTING" | "CONNECTED" | "LOCAL_SERVER" = "DISCONNECTED";
@@ -272,15 +316,26 @@ export class NetworkClient {
   public readonly interpolator = new SnapshotEntityInterpolator();
   public roomCode = "";
   public seed = 123456;
-  public mobileJoystick: any = null;
-  public mobileControlsVisible = false;
 
-  private players = new Map<string, PlayerState>();
-  private localPlayerState: PlayerState | null = null;
-  private identity = { name: "Explorer", hairstyle: "mophair" };
+  private room: Room | null = null;
+  private localPeerId = "";
+  private hostPeerId = "";
+  private peers = new Set<string>();
+  private peerToUser = new Map<string, string>();
+  private remotePosStates = new Map<string, PlayerPosPayload>();
+  private localPosState: PlayerPosPayload | null = null;
+  private lastPosSendTime = 0;
+
+  private worldMetaState: SharedState<WorldMeta | null> | null = null;
+  private profileState: UserState<PlayerProfile> | null = null;
+  private posAction: MessageAction<PlayerPosPayload> | null = null;
+  private playerAction: MessageAction<WireActionPayload> | null = null;
+  private entitiesAction: MessageAction<JsonValue> | null = null;
+
+  private identity: PlayerProfile = { name: "Explorer", hairstyle: "mophair" };
   private tick = 0;
-  private snapshotInterval: any = null;
-  private lastEntitiesTime = 0;
+  private snapshotInterval: ReturnType<typeof setInterval> | null = null;
+  private unsubscribes: Array<() => void> = [];
 
   private onSnapshot: (snapshot: Snapshot) => void;
   private onJoined: (snapshot: Snapshot) => void;
@@ -300,161 +355,318 @@ export class NetworkClient {
     this.onStatus = options.onStatus;
     this.onAction = options.onAction;
     this.onSyncEntities = options.onSyncEntities;
-
-    // Detect if running on mobile device to auto-show mobile controls
-    const isMobile =
-      typeof navigator !== "undefined" &&
-      (/Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
-        (navigator.maxTouchPoints && navigator.maxTouchPoints > 0));
-    this.mobileControlsVisible = Boolean(isMobile);
   }
 
   public get clientId(): string {
-    return this.localPlayerState?.id || "";
+    return this.localPeerId;
   }
 
   /**
-   * Host a shared world using PlayroomKit lobby UI.
+   * Host a shared world over Trystero P2P WebRTC with a generated room code.
    */
-  public async hostWorld(name: string, hairstyle: string, options?: { skipLobby?: boolean; streamMode?: boolean }) {
+  public async hostWorld(
+    name: string,
+    hairstyle: string,
+    options?: { skipLobby?: boolean; roomCode?: string },
+  ) {
+    await this.disconnect();
+
     this.identity = { name: name || "Host", hairstyle: hairstyle || "mophair" };
+    this.roomCode = (options?.roomCode?.trim().toUpperCase()) || generateRoomCode();
     this.connectionState = "CONNECTING";
-    this.onStatus("Opening Playroom Lobby…", 1);
+    this.onStatus(`Opening Room ${this.roomCode}…`, 1);
 
     try {
-      await insertCoin({
-        gameId: "rtcgame-survival",
-        skipLobby: options?.skipLobby ?? false,
-        streamMode: options?.streamMode ?? false,
+      const room = joinRoom(
+        {
+          appId: TRYSTERO_APP_ID,
+          identity: "none",
+        },
+        this.roomCode,
+      );
+      this.room = room;
+
+      await room.ready;
+      const self = await room.getSelf();
+      this.localPeerId = self.peerId;
+      this.hostPeerId = self.peerId;
+      this.isHost = true;
+      this.seed = Math.floor(Math.random() * 89999999) + 10000000;
+
+      this.setupTrysteroNetworking(room);
+
+      await this.worldMetaState?.set({
+        seed: this.seed,
+        hostPeerId: this.localPeerId,
+        seq: 1,
       });
-
-      this.localPlayerState = myPlayer();
-      this.isHost = isHost();
-      this.roomCode = getRoomCode() || "ROOM";
-
-      // The host generates and syncs a fresh random deterministic world seed via WebSockets (reliable = true)
-      if (this.isHost) {
-        this.seed = Math.floor(Math.random() * 89999999) + 10000000;
-        setState("worldSeed", this.seed, true);
-      } else {
-        const remoteSeed = await waitForState<number>("worldSeed");
-        this.seed = remoteSeed || Math.floor(Math.random() * 89999999) + 10000000;
-      }
-
-      this.setupPlayroomNetworking();
-      this.initMobileControls();
+      await this.profileState?.set(this.identity);
 
       this.connectionState = "CONNECTED";
-      this.onStatus(`Online · ${this.roomCode}`, this.players.size || 1);
+      this.startSnapshotLoop();
+      this.onStatus(`Online · ${this.roomCode}`, this.peers.size + 1);
 
       this.prediction.reset(22, 18);
       this.onJoined({
         tick: 0,
         seed: this.seed,
         roomCode: this.roomCode,
-        hostSessionId: this.isHost ? this.clientId : undefined,
+        hostSessionId: this.localPeerId,
         players: this.buildSnapshotPlayers(),
       });
     } catch (err: any) {
-      console.error("Playroom host error:", err);
-      this.connectionState = "DISCONNECTED";
+      console.error("Trystero host error:", err);
+      await this.disconnect();
       this.onStatus(err?.message || "Multiplayer failed to launch", 1);
     }
   }
 
   /**
-   * Join an existing world via room code using PlayroomKit.
+   * Join an existing shared world via room code using Trystero P2P WebRTC.
    */
-  public async joinWorld(code: string, name: string, hairstyle: string, options?: { skipLobby?: boolean }) {
+  public async joinWorld(
+    code: string,
+    name: string,
+    hairstyle: string,
+    _options?: { skipLobby?: boolean },
+  ) {
+    await this.disconnect();
+
     const cleanCode = code.trim().toUpperCase();
     this.identity = { name: name || "Explorer", hairstyle: hairstyle || "mophair" };
+    this.roomCode = cleanCode;
     this.connectionState = "CONNECTING";
     this.onStatus(`Connecting to ${cleanCode}…`, 1);
 
     try {
-      await insertCoin({
-        gameId: "rtcgame-survival",
-        roomCode: cleanCode,
-        skipLobby: options?.skipLobby ?? false,
-      });
+      const room = joinRoom(
+        {
+          appId: TRYSTERO_APP_ID,
+          identity: "none",
+        },
+        cleanCode,
+      );
+      this.room = room;
 
-      this.localPlayerState = myPlayer();
-      this.isHost = isHost();
-      this.roomCode = getRoomCode() || cleanCode;
+      await room.ready;
+      const self = await room.getSelf();
+      this.localPeerId = self.peerId;
+      this.isHost = false;
 
-      // Guest receives host's deterministic procedural seed
-      const remoteSeed = await waitForState<number>("worldSeed");
-      this.seed = remoteSeed || 123456;
+      this.setupTrysteroNetworking(room);
+      this.profileState?.set(this.identity).catch(() => {});
 
-      this.setupPlayroomNetworking();
-      this.initMobileControls();
+      const meta = await this.waitForWorldMeta(JOIN_WORLD_TIMEOUT_MS);
+      this.seed = meta.seed;
+      this.hostPeerId = meta.hostPeerId;
+      this.isHost = meta.hostPeerId === this.localPeerId;
 
       this.connectionState = "CONNECTED";
-      this.onStatus(`Online · ${this.roomCode}`, this.players.size || 1);
+      this.startSnapshotLoop();
+      this.onStatus(`Online · ${this.roomCode}`, this.peers.size + 1);
 
       this.prediction.reset(22, 18);
       this.onJoined({
         tick: 0,
         seed: this.seed,
         roomCode: this.roomCode,
-        hostSessionId: this.isHost ? this.clientId : undefined,
+        hostSessionId: this.hostPeerId,
         players: this.buildSnapshotPlayers(),
       });
     } catch (err: any) {
-      console.error("Playroom join error:", err);
-      this.connectionState = "DISCONNECTED";
+      console.error("Trystero join error:", err);
+      await this.disconnect();
       this.onStatus(err?.message || `Unable to join room ${cleanCode}`, 1);
     }
   }
 
   /**
-   * Wire up player state listeners, RPC channels, and the 30Hz snapshot loop.
+   * Leave the active Trystero room and clean up listeners/timers.
    */
-  private setupPlayroomNetworking() {
-    // 1. Register players
-    onPlayerJoin((player: PlayerState) => {
-      this.players.set(player.id, player);
-      player.onQuit(() => {
-        this.players.delete(player.id);
-        this.onStatus(`Online · ${this.roomCode}`, this.players.size);
-      });
-      this.onStatus(`Online · ${this.roomCode}`, this.players.size);
-    });
-
-    // 2. Register RPC for guaranteed reliable events (WebSockets)
-    RPC.register("playerAction", async (action: any, sender?: PlayerState) => {
-      const senderId = sender?.id || action?.sessionId || this.clientId || "local";
-      this.onAction?.({ ...action, sessionId: senderId });
-    });
-
-    // 3. Register RPC for direct entity sync if needed
-    RPC.register("syncEntities", async (entities: any, sender?: PlayerState) => {
-      if (!this.isHost) {
-        this.onSyncEntities?.(entities);
+  public async disconnect() {
+    if (this.snapshotInterval) {
+      clearInterval(this.snapshotInterval);
+      this.snapshotInterval = null;
+    }
+    for (const unsub of this.unsubscribes) {
+      try {
+        unsub();
+      } catch {
+        // ignore cleanup error
       }
-    });
+    }
+    this.unsubscribes = [];
 
-    // 4. Set self profile
-    if (this.localPlayerState) {
-      this.localPlayerState.setState("profile", this.identity, true);
-      this.localPlayerState.setState(
-        "pos",
-        {
-          x: 22,
-          y: 18,
-          vx: 0,
-          vy: 0,
-          direction: "DOWN",
-          facing: "RIGHT",
-          isMoving: false,
-          isSprinting: false,
-          time: Date.now(),
-        },
-        false, // WebRTC fast position update
-      );
+    const activeRoom = this.room;
+    this.room = null;
+    this.worldMetaState = null;
+    this.profileState = null;
+    this.posAction = null;
+    this.playerAction = null;
+    this.entitiesAction = null;
+    this.peers.clear();
+    this.peerToUser.clear();
+    this.remotePosStates.clear();
+    this.localPosState = null;
+    this.localPeerId = "";
+    this.hostPeerId = "";
+    this.isHost = false;
+    this.connectionState = "DISCONNECTED";
+
+    if (activeRoom) {
+      try {
+        await activeRoom.leave();
+      } catch {
+        // ignore leave error
+      }
+    }
+  }
+
+  private setupTrysteroNetworking(room: Room) {
+    this.worldMetaState = room.makeState<WorldMeta>("worldMeta", null);
+    this.profileState = room.makeUserState<PlayerProfile>("profile", {
+      name: "Explorer",
+      hairstyle: "mophair",
+    });
+    this.posAction = room.makeAction<PlayerPosPayload>("playerPos");
+    this.playerAction = room.makeAction<WireActionPayload>("playerAction");
+    this.entitiesAction = room.makeAction<JsonValue>("syncEntities");
+
+    this.localPosState = {
+      x: 22,
+      y: 18,
+      vx: 0,
+      vy: 0,
+      direction: "DOWN",
+      facing: "RIGHT",
+      isMoving: false,
+      isSprinting: false,
+      seq: 0,
+      dt: 0.016,
+      time: Date.now(),
+    };
+
+    this.unsubscribes.push(
+      room.onPeerJoin(({ peerId, userId }) => {
+        this.peers.add(peerId);
+        this.peerToUser.set(peerId, userId);
+
+        if (this.localPosState && this.posAction) {
+          this.posAction.send(this.localPosState, { target: peerId }).catch(() => {});
+        }
+        if (this.connectionState === "CONNECTED") {
+          this.onStatus(`Online · ${this.roomCode}`, this.peers.size + 1);
+        }
+      }),
+    );
+
+    this.unsubscribes.push(
+      room.onPeerLeave(({ peerId }) => {
+        this.peers.delete(peerId);
+        this.peerToUser.delete(peerId);
+        this.remotePosStates.delete(peerId);
+
+        if (peerId === this.hostPeerId && this.connectionState === "CONNECTED") {
+          this.electNewHost();
+        }
+        if (this.connectionState === "CONNECTED") {
+          this.onStatus(`Online · ${this.roomCode}`, this.peers.size + 1);
+        }
+      }),
+    );
+
+    this.unsubscribes.push(
+      room.onError((err) => {
+        console.warn("Trystero room error:", err.code, err.message);
+      }),
+    );
+
+    this.unsubscribes.push(
+      this.worldMetaState.onChange((meta) => {
+        if (!meta || !meta.hostPeerId) return;
+        this.hostPeerId = meta.hostPeerId;
+        this.isHost = meta.hostPeerId === this.localPeerId;
+      }),
+    );
+
+    this.unsubscribes.push(
+      this.posAction.onMessage((pos, { peerId }) => {
+        this.remotePosStates.set(peerId, pos);
+        this.interpolator.push(peerId, pos.x, pos.y, pos.vx, pos.vy, Date.now());
+      }),
+    );
+
+    this.unsubscribes.push(
+      this.playerAction.onMessage((action, { peerId }) => {
+        this.onAction?.({ ...action, sessionId: peerId });
+      }),
+    );
+
+    this.unsubscribes.push(
+      this.entitiesAction.onMessage((entities) => {
+        if (!this.isHost && this.connectionState === "CONNECTED") {
+          this.onSyncEntities?.(entities);
+        }
+      }),
+    );
+  }
+
+  private waitForWorldMeta(timeoutMs: number): Promise<WorldMeta> {
+    const existing = this.worldMetaState?.get();
+    if (existing && existing.seed && existing.hostPeerId) {
+      return Promise.resolve(existing);
     }
 
-    // 5. Periodic Snapshot & Entity Sync Loop (30 FPS)
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let unsub: (() => void) | undefined;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        reject(new Error(`Timed out joining room ${this.roomCode}`));
+      }, timeoutMs);
+
+      if (!this.worldMetaState) {
+        clearTimeout(timer);
+        reject(new Error("Room state not initialized"));
+        return;
+      }
+
+      unsub = this.worldMetaState.onChange(
+        (meta) => {
+          if (settled || !meta || !meta.seed || !meta.hostPeerId) return;
+          settled = true;
+          clearTimeout(timer);
+          unsub?.();
+          resolve(meta);
+        },
+        { replay: true },
+      );
+    });
+  }
+
+  private electNewHost() {
+    if (!this.localPeerId) return;
+    const candidates = [this.localPeerId, ...Array.from(this.peers)].sort();
+    const nextHost = candidates[0];
+    this.hostPeerId = nextHost;
+    this.isHost = nextHost === this.localPeerId;
+
+    if (this.isHost && this.worldMetaState) {
+      const prevSeq = this.worldMetaState.get()?.seq ?? 1;
+      this.worldMetaState
+        .set({
+          seed: this.seed,
+          hostPeerId: this.localPeerId,
+          seq: prevSeq + 1,
+        })
+        .catch(() => {});
+    }
+  }
+
+  private startSnapshotLoop() {
     if (this.snapshotInterval) clearInterval(this.snapshotInterval);
     this.snapshotInterval = setInterval(() => {
       this.pollNetworkState();
@@ -462,9 +674,7 @@ export class NetworkClient {
   }
 
   /**
-   * Send continuous position inputs.
-   * reliable = false sends directly over WebRTC Data Channel for lowest latency.
-   * Playroom automatically falls back to WebSockets on restrictive networks.
+   * Send continuous position inputs over WebRTC DataChannels (throttled to ~30Hz unless state changes).
    */
   public sendInput(
     vx: number,
@@ -482,7 +692,7 @@ export class NetworkClient {
       animFrame?: number;
     },
   ) {
-    if (!this.localPlayerState) return;
+    if (this.connectionState !== "CONNECTED") return;
 
     const position =
       extra?.posX !== undefined && extra?.posY !== undefined
@@ -500,99 +710,81 @@ export class NetworkClient {
     const facing = extra?.facing ?? (vx < 0 ? "LEFT" : "RIGHT");
     const isMoving = Math.hypot(vx, vy) > 0.01;
 
-    // WebRTC First: reliable = false for fast unreliable packets
-    this.localPlayerState.setState(
-      "pos",
-      {
-        x: position.x,
-        y: position.y,
-        vx: vx * speed,
-        vy: vy * speed,
-        isSprinting,
-        direction,
-        facing,
-        isMoving,
-        seq,
-        dt,
-        time: Date.now(),
-        ...extra,
-      },
-      false, // Unreliable = WebRTC Data Channel
-    );
+    const prev = this.localPosState;
+    const stateChanged =
+      !prev ||
+      prev.facing !== facing ||
+      prev.isMoving !== isMoving ||
+      prev.isSprinting !== isSprinting ||
+      prev.behaviorState !== extra?.behaviorState;
+
+    const nextState: PlayerPosPayload = {
+      x: position.x,
+      y: position.y,
+      vx: vx * speed,
+      vy: vy * speed,
+      isSprinting,
+      direction,
+      facing,
+      isMoving,
+      seq,
+      dt,
+      time: Date.now(),
+      ...extra,
+    };
+    this.localPosState = nextState;
+
+    if (!this.posAction || this.peers.size === 0) return;
+
+    const now = performance.now();
+    if (stateChanged || now - this.lastPosSendTime >= POS_SEND_INTERVAL_MS) {
+      this.lastPosSendTime = now;
+      this.posAction.send(nextState).catch(() => {});
+    }
   }
 
   /**
-   * WebSockets for Critical Events: scores, attacks, item pickups, structures.
-   * RPC guarantees delivery without drops.
+   * Send critical gameplay actions (block placement/removal, animations) directly over WebRTC DataChannels.
    */
   public sendAction(action: { type: string; [key: string]: any }) {
-    if (this.connectionState !== "CONNECTED") return;
-    if (!action.actionId) {
-      action.actionId = `${this.clientId || "client"}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    }
-    if (!action.sessionId) {
-      action.sessionId = this.clientId || "local";
-    }
-    try {
-      RPC.call("playerAction", action, RPC.Mode.ALL);
-    } catch (e) {
-      console.warn("RPC.call playerAction failed or skipped:", e);
-    }
+    if (this.connectionState !== "CONNECTED" || !this.playerAction) return;
+    const payload: WireActionPayload = {
+      ...action,
+      actionId:
+        action.actionId ||
+        `${this.localPeerId || "client"}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      sessionId: action.sessionId || this.localPeerId || "local",
+    };
+    if (this.peers.size === 0) return;
+    this.playerAction.send(payload).catch(() => {});
   }
 
   /**
-   * Host broadcasts world entities (animals, NPCs, enemies, clock, items).
-   * Rapid updates use WebRTC (reliable = false), structures use reliable = true.
+   * Host broadcasts world entities (animals, NPCs, enemies) to connected guests over WebRTC.
    */
   public sendEntitiesSync(entities: any) {
-    if (!this.isHost) return;
-    setState("worldEntities", { ...entities, time: Date.now() }, false);
-    // Also broadcast via RPC so peers receive updates directly without waiting on room-state polls
-    RPC.call("syncEntities", entities, RPC.Mode.OTHERS);
-    if (entities.placedStructures || entities.depletedResources) {
-      setState(
-        "worldEntitiesReliable",
-        {
-          depletedResources: entities.depletedResources,
-          placedStructures: entities.placedStructures,
-          placedBlocks: entities.placedBlocks,
-        },
-        true, // WebSockets for structural world modifications
-      );
-    }
+    if (!this.isHost || this.connectionState !== "CONNECTED" || !this.entitiesAction) return;
+    if (this.peers.size === 0) return;
+    this.entitiesAction.send(entities as JsonValue).catch(() => {});
   }
 
   /**
-   * Periodic polling that reads Playroom state and pushes into SnapshotInterpolation.
+   * Periodic snapshot tick (30Hz) emitting merged local + remote player states to the game loop.
    */
   private pollNetworkState() {
     if (this.connectionState !== "CONNECTED") return;
 
-    // Update host status if Playroom migrated host
-    this.isHost = isHost();
-
-    // 1. Build players list
-    const snapshotPlayers = this.buildSnapshotPlayers();
-
-    // 2. If guest, sync world entities from host
-    if (!this.isHost) {
-      const entities = getState("worldEntities");
-      if (entities && entities.time && entities.time !== this.lastEntitiesTime) {
-        this.lastEntitiesTime = entities.time;
-        this.onSyncEntities?.(entities);
-      }
-      const reliable = getState("worldEntitiesReliable");
-      if (reliable) {
-        this.onSyncEntities?.(reliable);
-      }
+    if (this.hostPeerId && this.hostPeerId !== this.localPeerId && !this.peers.has(this.hostPeerId)) {
+      this.electNewHost();
     }
 
-    // 3. Emit local snapshot to main game loop
+    const snapshotPlayers = this.buildSnapshotPlayers();
+
     this.onSnapshot({
       tick: ++this.tick,
       seed: this.seed,
       roomCode: this.roomCode,
-      hostSessionId: this.isHost ? this.clientId : undefined,
+      hostSessionId: this.hostPeerId || (this.isHost ? this.localPeerId : undefined),
       players: snapshotPlayers,
       serverTimeMs: Date.now(),
     });
@@ -600,13 +792,41 @@ export class NetworkClient {
 
   private buildSnapshotPlayers(): SnapshotPlayer[] {
     const list: SnapshotPlayer[] = [];
-    this.players.forEach((player) => {
-      const pos = player.getState("pos");
-      const profile = player.getState("profile") || player.getProfile() || {};
-      const id = player.id;
 
-      const sp: SnapshotPlayer = {
-        sessionId: id,
+    if (this.localPeerId) {
+      const pos = this.localPosState;
+      list.push({
+        sessionId: this.localPeerId,
+        name: this.identity.name || "Explorer",
+        hairstyle: this.identity.hairstyle || "mophair",
+        x: pos?.x ?? 22,
+        y: pos?.y ?? 18,
+        vx: pos?.vx ?? 0,
+        vy: pos?.vy ?? 0,
+        direction: pos?.direction || "DOWN",
+        facing: pos?.facing || "RIGHT",
+        health: pos?.health ?? 100,
+        hunger: pos?.hunger ?? 100,
+        stamina: pos?.stamina ?? 100,
+        isSprinting: Boolean(pos?.isSprinting),
+        lastProcessedInputSeq: pos?.seq ?? 0,
+        activeHeldItem: pos?.activeHeldItem,
+        activeHotbarIndex: pos?.activeHotbarIndex,
+        behaviorState: pos?.behaviorState,
+        animFrame: pos?.animFrame,
+      });
+    }
+
+    for (const peerId of this.peers) {
+      const pos = this.remotePosStates.get(peerId);
+      const userId = this.peerToUser.get(peerId);
+      const profile = (userId ? this.profileState?.get(userId) : null) ?? {
+        name: "Explorer",
+        hairstyle: "mophair",
+      };
+
+      list.push({
+        sessionId: peerId,
         name: profile.name || "Explorer",
         hairstyle: profile.hairstyle || "mophair",
         x: pos?.x ?? 22,
@@ -624,98 +844,9 @@ export class NetworkClient {
         activeHotbarIndex: pos?.activeHotbarIndex,
         behaviorState: pos?.behaviorState,
         animFrame: pos?.animFrame,
-        hopTimer: pos?.hopTimer,
-        hopOffset: pos?.hopOffset,
-        swingTimer: pos?.swingTimer,
-        hurtTimer: pos?.hurtTimer,
-        rollTimer: pos?.rollTimer,
-        isBlocking: pos?.isBlocking,
-      };
-      list.push(sp);
-
-      // Push remote players into @geckos.io/snapshot-interpolation
-      if (id !== this.clientId && pos) {
-        this.interpolator.push(id, sp.x, sp.y, sp.vx, sp.vy, Date.now());
-      }
-    });
-    return list;
-  }
-
-  /**
-   * Initializes mobile touch controls using PlayroomKit's Joystick.
-   * Creates an on-screen D-Pad and action buttons on mobile screens.
-   */
-  public initMobileControls() {
-    if (this.mobileJoystick || !this.localPlayerState) return;
-
-    try {
-      this.mobileJoystick = new Joystick(this.localPlayerState, {
-        type: "dpad",
-        buttons: [
-          { id: "action", label: "⚔️" },
-          { id: "sprint", label: "🏃" },
-          { id: "roll", label: "⚡" },
-          { id: "interact", label: "✋" },
-        ],
-        zones: {
-          up: { id: "up", label: "▲" },
-          down: { id: "down", label: "▼" },
-          left: { id: "left", label: "◀" },
-          right: { id: "right", label: "▶" },
-        },
       });
-
-      this.applyMobileControlStyles();
-    } catch (e) {
-      console.warn("Playroom Joystick initialization note:", e);
-    }
-  }
-
-  /**
-   * Toggles the visibility of mobile touch controls on screen.
-   */
-  public toggleMobileControls(force?: boolean): boolean {
-    this.mobileControlsVisible = force !== undefined ? force : !this.mobileControlsVisible;
-    this.applyMobileControlStyles();
-    return this.mobileControlsVisible;
-  }
-
-  private applyMobileControlStyles() {
-    const joystickEl = document.getElementById("pr-joystick");
-    const displayVal = this.mobileControlsVisible ? "block" : "none";
-    if (joystickEl) {
-      joystickEl.style.display = displayVal;
-      joystickEl.style.zIndex = "9999";
-    }
-    // Also toggle Playroom action buttons
-    const buttons = document.querySelectorAll<HTMLElement>("div[style*='position: fixed']");
-    buttons.forEach((btn) => {
-      if (btn.id !== "main-menu" && btn.id !== "hud" && btn.id !== "game-container") {
-        btn.style.display = displayVal;
-        btn.style.zIndex = "9999";
-      }
-    });
-  }
-
-  public getMobileMovement(): { dx: number; dy: number; isSprinting: boolean } {
-    if (!this.mobileJoystick) return { dx: 0, dy: 0, isSprinting: false };
-
-    let dx = 0;
-    let dy = 0;
-    const dpad = this.mobileJoystick.dpad?.() || {};
-
-    if (dpad.x === "left") dx -= 1;
-    if (dpad.x === "right") dx += 1;
-    if (dpad.y === "up") dy -= 1;
-    if (dpad.y === "down") dy += 1;
-
-    if (this.mobileJoystick.isJoystickPressed?.()) {
-      const angle = this.mobileJoystick.angle?.() || 0;
-      dx += Math.sin(angle);
-      dy -= Math.cos(angle);
     }
 
-    const isSprinting = Boolean(this.mobileJoystick.isPressed?.("sprint"));
-    return { dx, dy, isSprinting };
+    return list;
   }
 }

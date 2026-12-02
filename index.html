@@ -92,26 +92,19 @@
             </button>
             <h2 id="multiplayer-title">Play Together</h2>
             <p>
-              Zero-backend multiplayer via PlayroomKit &
+              Zero-backend P2P multiplayer via Trystero &amp;
               @geckos.io/snapshot-interpolation.
             </p>
             <button id="btn-host-game" class="menu-btn primary-menu-btn">
-              Host World (Playroom Lobby)
-            </button>
-            <button
-              id="btn-stream-game"
-              class="menu-btn secondary-menu-btn"
-              style="margin-top: 6px"
-            >
-              📱 Phone Controller Mode
+              Host World
             </button>
             <div class="menu-divider"><span>or join a friend</span></div>
             <label for="invite-code-input">Invite code</label>
             <input
               id="invite-code-input"
               class="menu-text-input"
-              maxlength="5"
-              placeholder="ABCD"
+              maxlength="16"
+              placeholder="ABCDE"
               autocomplete="off"
             />
             <p id="join-error-text" class="menu-error" role="alert"></p>
@@ -119,7 +112,7 @@
               Join World
             </button>
             <small style="color: #94a3b8; display: block; margin-top: 10px"
-              >⚡ WebRTC-First + Snapshot Interpolation for jitter-free
+              >⚡ Serverless WebRTC P2P + Snapshot Interpolation for jitter-free
               real-time syncing.</small
             >
           </div>

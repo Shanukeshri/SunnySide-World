@@ -21,7 +21,6 @@ export class MainMenuUI {
       "btn-close-multiplayer",
     );
     const btnHostGame = document.getElementById("btn-host-game");
-    const btnStreamGame = document.getElementById("btn-stream-game");
     const btnJoinGame = document.getElementById("btn-join-game");
     const inviteCodeInput = document.getElementById(
       "invite-code-input",
@@ -56,18 +55,14 @@ export class MainMenuUI {
       if (this.onStartGameCallback) this.onStartGameCallback("multi");
     });
 
-    btnStreamGame?.addEventListener("click", () => {
-      this.hideMenu();
-      if (this.onStartGameCallback) this.onStartGameCallback("stream");
-    });
-
     btnJoinGame?.addEventListener("click", () => {
       const code = inviteCodeInput.value.trim();
+      const err = document.getElementById("join-error-text");
       if (code) {
+        if (err) err.style.display = "none";
         this.hideMenu();
         if (this.onStartGameCallback) this.onStartGameCallback("multi", code);
       } else {
-        const err = document.getElementById("join-error-text");
         if (err) {
           err.style.display = "block";
           err.innerText = "Please enter an Invite Code.";

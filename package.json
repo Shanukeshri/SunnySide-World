@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@geckos.io/snapshot-interpolation": "^1.1.1",
-    "playroomkit": "^0.0.97",
+    "trystero": "^0.27.0",
     "tsx": "^4.23.13"
   },
   "devDependencies": {

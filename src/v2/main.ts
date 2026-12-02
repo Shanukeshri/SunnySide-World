@@ -8,7 +8,6 @@ import { generateProceduralHouse } from './houses';
 import { CameraState, HEIGHT_STEP, HoverState, RendererV2, TILE_SIZE } from './renderer';
 import { BlockType, DebugViewOptions } from './types';
 import { WorldV2 } from './world';
-import 'playroomkit/style.css';
 
 async function bootstrapV2(): Promise<void> {
   const loadingScreen = document.getElementById('loading-screen');
@@ -162,10 +161,16 @@ async function bootstrapV2(): Promise<void> {
       } else {
         await netClient.hostWorld(entities.player.name, entities.player.hairstyle, options);
       }
+      if (netClient.connectionState !== 'CONNECTED') {
+        netClient = null;
+        if (roomVal) roomVal.textContent = 'OFFLINE';
+        return;
+      }
       roomCodeText = netClient.roomCode || roomCodeText;
       updateRoomTag();
     } catch (err) {
       console.warn('Multiplayer connect failed:', err);
+      netClient = null;
       if (roomVal) roomVal.textContent = 'OFFLINE';
     }
   }
