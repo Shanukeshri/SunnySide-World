@@ -215,6 +215,7 @@ export abstract class LivingEntity implements ILivingEntity {
 
     // Check death state (Section 28)
     if (this.behaviorState === 'DEAD') {
+      this.updateAnimation(dt);
       if (this.deathTimer && this.deathTimer > 0) {
         this.deathTimer -= dt;
         this.anim.deathAlpha = Math.max(0, this.deathTimer / 1.0);
@@ -331,6 +332,10 @@ export abstract class LivingEntity implements ILivingEntity {
         totalFrames = 13;
         speed = 0.1;
         loop = false;
+      } else if (this.hurtTimer && this.hurtTimer > 0 && this.behaviorState !== 'ATTACK') {
+        key = 'HURT';
+        totalFrames = 8;
+        speed = 0.08;
       } else if (this.movement.isMoving) {
         key = 'WALK';
         totalFrames = 8;

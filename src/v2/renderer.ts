@@ -17,7 +17,7 @@ export const BLOCK_TEXTURE_MAP: Partial<Record<BlockType, { top: string; side: s
   stone: { top: "stone_tile_01", side: "stone_tile_01" },
   sand: { top: "sand_tile_01", side: "sand_tile_01" },
   snow: { top: "snow_grass", side: "snow_grass" },
-  cobble_road: { top: "stone_tile_01", side: "stone_tile_01" },
+  cobble_road: { top: "cobble_road_tile", side: "cobble_road_tile" },
   bridge: { top: "wood_floor_tile", side: "wood_floor_tile" },
   pier: { top: "pier_wood", side: "pier_wood" },
   wood_floor: { top: "wood_floor_tile", side: "wood_floor_tile" },
@@ -50,8 +50,18 @@ export interface HoverState {
   isWaterDeck?: boolean;
 }
 
+export type WeatherType = 'clear' | 'overcast' | 'rain' | 'storm';
+
+export interface EnvironmentRenderState {
+  gameMinutes: number;
+  weather: WeatherType;
+  stormFlash?: number;
+}
+
 export class RendererV2 {
   private ctx: CanvasRenderingContext2D;
+  private lightCanvas: HTMLCanvasElement;
+  private lightCtx: CanvasRenderingContext2D;
   private assets: AssetManagerV2;
   private currentPlayerPos: { x: number; y: number } | null = null;
 
@@ -59,6 +69,10 @@ export class RendererV2 {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D context unavailable");
     this.ctx = ctx;
+    this.lightCanvas = document.createElement("canvas");
+    const lctx = this.lightCanvas.getContext("2d");
+    if (!lctx) throw new Error("Light 2D context unavailable");
+    this.lightCtx = lctx;
     this.assets = AssetManagerV2.get();
     ctx.imageSmoothingEnabled = false;
   }
@@ -177,6 +191,7 @@ export class RendererV2 {
     timeMs: number,
     entities?: EntityManagerV2,
     isBuildMode = false,
+    env?: EnvironmentRenderState,
   ): void {
     this.currentPlayerPos = entities
       ? { x: entities.playerEntity.position.x, y: entities.playerEntity.position.y }
@@ -481,6 +496,148 @@ export class RendererV2 {
     }
 
     ctx.restore();
+
+    if (env && !debug.showUnderground) {
+      this.drawEnvironmentAtmosphere(world, cam, timeMs, entities, env, minX, maxX, minY, maxY);
+    }
+  }
+
+  private drawEnvironmentAtmosphere(
+    world: WorldV2,
+    cam: CameraState,
+    timeMs: number,
+    entities: EntityManagerV2 | undefined,
+    env: EnvironmentRenderState,
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+  ): void {
+    const { ctx, canvas } = this;
+    const hour = (env.gameMinutes / 60) % 24;
+
+    // 1. Day/Night ambient darkness & sunset/dawn tint
+    let darkness = 0;
+    let tintR = 8;
+    let tintG = 14;
+    let tintB = 38;
+
+    if (hour >= 20 || hour < 5) {
+      darkness = 0.54;
+    } else if (hour >= 5 && hour < 7.5) {
+      const t = (hour - 5) / 2.5;
+      darkness = 0.54 * (1 - t);
+      tintR = Math.round(8 + 180 * Math.sin(t * Math.PI));
+      tintG = Math.round(14 + 85 * Math.sin(t * Math.PI));
+      tintB = Math.round(38 + 30 * (1 - t));
+    } else if (hour >= 17.5 && hour < 20) {
+      const t = (hour - 17.5) / 2.5;
+      darkness = 0.54 * t;
+      tintR = Math.round(8 + 200 * Math.sin(t * Math.PI));
+      tintG = Math.round(14 + 75 * Math.sin(t * Math.PI));
+      tintB = Math.round(38 + 25 * t);
+    }
+
+    if (env.weather === 'overcast') {
+      darkness = Math.max(darkness, 0.14);
+    } else if (env.weather === 'rain') {
+      darkness = Math.max(darkness, 0.22);
+    } else if (env.weather === 'storm') {
+      darkness = Math.max(darkness, 0.34);
+    }
+
+    if (darkness > 0.02) {
+      if (this.lightCanvas.width !== canvas.width || this.lightCanvas.height !== canvas.height) {
+        this.lightCanvas.width = canvas.width;
+        this.lightCanvas.height = canvas.height;
+      }
+      const lctx = this.lightCtx;
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.clearRect(0, 0, canvas.width, canvas.height);
+      lctx.fillStyle = `rgba(${tintR}, ${tintG}, ${tintB}, ${darkness.toFixed(3)})`;
+      lctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Punch out warm light pools around players, campfires, lanterns, and torches
+      lctx.globalCompositeOperation = 'destination-out';
+      const worldToScreen = (wx: number, wy: number, wz: number) => ({
+        sx: (wx * TILE_SIZE - cam.x) * cam.zoom + canvas.width / 2,
+        sy: (wy * TILE_SIZE - wz * HEIGHT_STEP - cam.y) * cam.zoom + canvas.height / 2,
+      });
+
+      const punchLight = (sx: number, sy: number, radiusPx: number) => {
+        if (sx < -radiusPx || sy < -radiusPx || sx > canvas.width + radiusPx || sy > canvas.height + radiusPx) return;
+        const g = lctx.createRadialGradient(sx, sy, radiusPx * 0.12, sx, sy, radiusPx);
+        g.addColorStop(0, 'rgba(0,0,0,0.92)');
+        g.addColorStop(0.55, 'rgba(0,0,0,0.45)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        lctx.fillStyle = g;
+        lctx.beginPath();
+        lctx.arc(sx, sy, radiusPx, 0, Math.PI * 2);
+        lctx.fill();
+      };
+
+      if (entities) {
+        const pe = entities.playerEntity;
+        const pPos = worldToScreen(pe.position.x, pe.position.y, entities.player.z);
+        punchLight(pPos.sx, pPos.sy - 16 * cam.zoom, 135 * cam.zoom);
+
+        for (const rp of entities.remotePlayers.values()) {
+          const rPos = worldToScreen(rp.entity.position.x, rp.entity.position.y, rp.z);
+          punchLight(rPos.sx, rPos.sy - 16 * cam.zoom, 125 * cam.zoom);
+        }
+      }
+
+      const cMinX = Math.floor(minX / 16);
+      const cMaxX = Math.floor(maxX / 16);
+      const cMinY = Math.floor(minY / 16);
+      const cMaxY = Math.floor(maxY / 16);
+      const flicker = 1 + Math.sin(timeMs * 0.009) * 0.06;
+      for (let cy = cMinY; cy <= cMaxY; cy++) {
+        for (let cx = cMinX; cx <= cMaxX; cx++) {
+          const chunk = world.chunks.get(`${cx},${cy}`);
+          if (!chunk) continue;
+          for (const pr of chunk.props) {
+            if (pr.type.includes('campfire') || pr.type.includes('torch') || pr.type.includes('lantern') || pr.type.includes('fire')) {
+              const pt = worldToScreen(pr.x + 0.5, pr.y + 0.5, pr.z);
+              punchLight(pt.sx, pt.sy - 8 * cam.zoom, 145 * cam.zoom * flicker);
+            }
+          }
+        }
+      }
+
+      ctx.save();
+      ctx.drawImage(this.lightCanvas, 0, 0);
+      ctx.restore();
+    }
+
+    // 2. Weather effects (rain & storm streaks + lightning flash)
+    if (env.weather === 'rain' || env.weather === 'storm') {
+      const isStorm = env.weather === 'storm';
+      const count = isStorm ? 150 : 90;
+      const speedY = isStorm ? 0.95 : 0.7;
+      const slantX = isStorm ? -0.32 : -0.18;
+
+      ctx.save();
+      ctx.strokeStyle = isStorm ? 'rgba(186, 214, 255, 0.42)' : 'rgba(165, 205, 255, 0.34)';
+      ctx.lineWidth = isStorm ? 1.5 : 1.1;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const seedX = ((i * 7919) % 1000) / 1000;
+        const seedY = ((i * 104729) % 1000) / 1000;
+        const rx = ((seedX * canvas.width + timeMs * slantX * 0.6) % canvas.width + canvas.width) % canvas.width;
+        const ry = (seedY * canvas.height + timeMs * speedY) % canvas.height;
+        const len = isStorm ? 18 : 13;
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx + len * slantX, ry + len);
+      }
+      ctx.stroke();
+
+      if (isStorm && env.stormFlash && env.stormFlash > 0) {
+        ctx.fillStyle = `rgba(240, 248, 255, ${Math.min(0.45, env.stormFlash * 0.45).toFixed(3)})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.restore();
+    }
   }
 
   private drawColumnTopFace(
@@ -1512,7 +1669,7 @@ export class RendererV2 {
       door_open: "door_open_tile",
       wood_floor: "wood_floor_tile",
       stone_floor: "stone_floor_tile",
-      cobble_road: "stone_tile_01",
+      cobble_road: "cobble_road_tile",
       roof_tile: "roof_terracotta",
       stone: "stone_tile_01",
       dirt: "dirt_block_tile",

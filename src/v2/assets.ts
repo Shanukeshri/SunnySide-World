@@ -694,7 +694,10 @@ export class AssetManagerV2 {
     });
 
     // Cobble Road & Stone Floor & Stone Wall (derived from Sunnyside stone_tile_01)
-    makeFromCrop("cobble_road_tile", "cobble_c");
+    makeFromCrop("cobble_road_tile", "cobble_c", (r, g, b) => {
+      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+      return [128 + lum * 52, 124 + lum * 48, 116 + lum * 42];
+    });
     makeFromCrop("stone_floor_tile", "stone_tile_01", (r, g, b) => [
       r * 1.15,
       g * 1.15,

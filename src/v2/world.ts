@@ -303,11 +303,13 @@ export class WorldV2 {
     x: number,
     y: number,
     z: number,
-    source: BlockSource = 'player'
+    source: BlockSource = 'player',
+    extraOptions?: { allowOverwrite?: boolean; skipSupportCheck?: boolean }
   ): PlaceResult {
     const cell = this.getTerrainCell(x, y);
     return this.blockMap.placeBlock(type, x, y, z, source, {
       waterLevel: cell?.waterLevel ?? 0,
+      ...extraOptions,
     });
   }
 

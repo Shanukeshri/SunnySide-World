@@ -5,7 +5,7 @@ import { AssetManagerV2 } from './assets';
 import { BLOCK_DEFS, PLAYER_HOTBAR_BLOCKS } from './blocks';
 import { EntityManagerV2 } from './entities';
 import { generateProceduralHouse } from './houses';
-import { CameraState, HEIGHT_STEP, HoverState, RendererV2, TILE_SIZE } from './renderer';
+import { CameraState, HEIGHT_STEP, HoverState, RendererV2, TILE_SIZE, WeatherType } from './renderer';
 import { BlockType, DebugViewOptions } from './types';
 import { WorldV2 } from './world';
 
@@ -67,6 +67,7 @@ async function bootstrapV2(): Promise<void> {
   let entitySyncTimer = 0;
   let roomCodeText = '';
   let playerCount = 1;
+  let toolCooldown = 0;
 
   const debug: DebugViewOptions = {
     showGrid: false,
@@ -113,7 +114,8 @@ async function bootstrapV2(): Promise<void> {
               sp.isSprinting,
               world,
               0.033,
-              sp.behaviorState
+              sp.behaviorState,
+              sp.posZ
             );
           }
           for (const id of Array.from(entities.remotePlayers.keys())) {
@@ -142,16 +144,116 @@ async function bootstrapV2(): Promise<void> {
           if (action.sessionId === netClient?.clientId) return;
           if (action.type === 'placeBlock' && action.blockType) {
             world.ensureChunksAround(action.tx, action.ty, 1);
-            world.placeBlock(action.blockType, action.tx, action.ty, action.tz, 'player');
+            if (action.authoritative) {
+              world.placeBlock(action.blockType, action.tx, action.ty, action.tz, 'player', {
+                allowOverwrite: true,
+                skipSupportCheck: true,
+              });
+            } else if (netClient?.isHost) {
+              const existing = world.blockMap.getBlock(action.tx, action.ty, action.tz);
+              if (existing) {
+                // Conflict: Host's existing block wins; broadcast authoritative state to converge all peers
+                netClient.sendAction({
+                  type: 'placeBlock',
+                  blockType: existing.type,
+                  tx: action.tx,
+                  ty: action.ty,
+                  tz: action.tz,
+                  authoritative: true,
+                });
+              } else {
+                const res = world.placeBlock(action.blockType, action.tx, action.ty, action.tz, 'player');
+                if (res.ok) {
+                  netClient.sendAction({
+                    type: 'placeBlock',
+                    blockType: action.blockType,
+                    tx: action.tx,
+                    ty: action.ty,
+                    tz: action.tz,
+                    authoritative: true,
+                  });
+                } else {
+                  netClient.sendAction({
+                    type: 'removeBlock',
+                    tx: action.tx,
+                    ty: action.ty,
+                    tz: action.tz,
+                    authoritative: true,
+                  });
+                }
+              }
+            } else {
+              world.placeBlock(action.blockType, action.tx, action.ty, action.tz, 'player');
+            }
           } else if (action.type === 'removeBlock') {
             world.ensureChunksAround(action.tx, action.ty, 1);
-            world.removeTopBlock(action.tx, action.ty, 'player');
+            if (typeof action.tz === 'number') {
+              world.blockMap.removeBlock(action.tx, action.ty, action.tz, 'player');
+            } else {
+              world.removeTopBlock(action.tx, action.ty, 'player');
+            }
+            if (netClient?.isHost && !action.authoritative) {
+              netClient.sendAction({
+                type: 'removeBlock',
+                tx: action.tx,
+                ty: action.ty,
+                tz: action.tz,
+                authoritative: true,
+              });
+            }
+          } else if (action.type === 'removeProp') {
+            const cx = Math.floor(action.tx / 16);
+            const cy = Math.floor(action.ty / 16);
+            const chunk = world.chunks.get(`${cx},${cy}`);
+            if (chunk) {
+              const ti = chunk.props.findIndex((pr) => pr.x === action.tx && pr.y === action.ty);
+              if (ti >= 0) chunk.props.splice(ti, 1);
+            }
+          } else if (action.type === 'worldSync' && Array.isArray(action.edits)) {
+            if (typeof action.gameMinutes === 'number') {
+              gameMinutes = action.gameMinutes;
+            }
+            if (action.weather) {
+              weather = action.weather as WeatherType;
+            }
+            for (const edit of action.edits) {
+              world.ensureChunksAround(edit.tx, edit.ty, 1);
+              if (edit.blockType === null) {
+                world.blockMap.removeBlock(edit.tx, edit.ty, edit.tz, 'player');
+              } else {
+                world.placeBlock(edit.blockType, edit.tx, edit.ty, edit.tz, 'player', {
+                  allowOverwrite: true,
+                  skipSupportCheck: true,
+                });
+              }
+            }
+          } else if (action.type === 'attackAt' && netClient?.isHost) {
+            entities.damageNearbyEnemies(action.wx, action.wy, action.dmg ?? 18, action.ax, action.ay, action.sessionId, true);
           } else if (action.type === 'playerAnim' && action.anim) {
             entities.triggerRemoteAction(action.sessionId, action.anim, action.x, action.y);
           }
         },
+        onPeerJoin: (peerId) => {
+          if (!netClient?.isHost) return;
+          const edits = world.blockMap.getPlayerEdits();
+          netClient.sendAction(
+            {
+              type: 'worldSync',
+              edits,
+              gameMinutes,
+              weather,
+            },
+            peerId
+          );
+        },
         onSyncEntities: (data) => {
           if (netClient?.isHost) return;
+          if (typeof data?.gameMinutes === 'number') {
+            gameMinutes = data.gameMinutes;
+          }
+          if (data?.weather) {
+            weather = data.weather as WeatherType;
+          }
           entities.applyEntitiesSync(data, world, netClient?.interpolator);
         },
       });
@@ -488,8 +590,10 @@ async function bootstrapV2(): Promise<void> {
       return;
     }
 
-    // Left-click: Execute active tool's mouse action
+    // Left-click: Execute active tool's mouse action (throttled to prevent animation spam)
     if (e.button === 0 && hover) {
+      if (toolCooldown > 0) return;
+      toolCooldown = entities.activeTool === 'rod' ? 0.55 : 0.38;
       const worldX = hover.tileX + 0.5;
       const worldY = hover.tileY + 0.5;
       entities.playerEntity.anim.flipX = worldX < entities.playerEntity.position.x;
@@ -498,7 +602,10 @@ async function bootstrapV2(): Promise<void> {
       let anim: 'AXE' | 'MINING' | 'DIG' | 'ATTACK' | 'WATERING' | 'HAMMERING' | 'CASTING' | 'DOING' = 'ATTACK';
       if (tool === 'axe') {
         anim = 'AXE';
-        entities.damageNearbyEnemies(worldX, worldY, 14);
+        const hit = entities.damageNearbyEnemies(worldX, worldY, 14, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost);
+        if (hit && netClient && !netClient.isHost) {
+          netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: 14, ax: entities.player.x, ay: entities.player.y });
+        }
         const cx = Math.floor(hover.tileX / 16);
         const cy = Math.floor(hover.tileY / 16);
         const chunk = world.chunks.get(`${cx},${cy}`);
@@ -511,26 +618,49 @@ async function bootstrapV2(): Promise<void> {
             entities.spawnVfx('vfx_dust_general', tr.x + 0.5, tr.y + 0.5, tr.z, 8, 0.06, 1.8);
             chunk.props.splice(ti, 1);
             entities.player.wood += 3;
+            netClient?.sendAction({ type: 'removeProp', tx: tr.x, ty: tr.y });
           }
         }
       } else if (tool === 'pickaxe') {
         anim = 'MINING';
-        entities.damageNearbyEnemies(worldX, worldY, 12);
+        const hit = entities.damageNearbyEnemies(worldX, worldY, 12, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost);
+        if (hit && netClient && !netClient.isHost) {
+          netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: 12, ax: entities.player.x, ay: entities.player.y });
+        }
+        const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
         if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
           entities.player.stone += 1;
           entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.4);
-          netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY });
+          netClient?.sendAction({
+            type: 'removeBlock',
+            tx: hover.tileX,
+            ty: hover.tileY,
+            tz: topZ,
+            authoritative: Boolean(netClient.isHost),
+          });
         }
       } else if (tool === 'sword') {
         anim = 'ATTACK';
-        entities.damageNearbyEnemies(worldX, worldY, 22);
+        const hit = entities.damageNearbyEnemies(worldX, worldY, 22, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost);
+        if (hit && netClient && !netClient.isHost) {
+          netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: 22, ax: entities.player.x, ay: entities.player.y });
+        }
       } else if (tool === 'shovel') {
         anim = 'DIG';
         const c = world.getTerrainCell(hover.tileX, hover.tileY);
         if (c && c.waterLevel === 0) {
-          world.placeBlock('tilled_soil', hover.tileX, hover.tileY, c.height - 1, 'player');
-          entities.spawnVfx('vfx_dust_general', worldX, worldY, c.height, 8, 0.06, 1.2);
-          netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: hover.tileX, ty: hover.tileY, tz: c.height - 1 });
+          const placed = world.placeBlock('tilled_soil', hover.tileX, hover.tileY, c.height - 1, 'player');
+          if (placed.ok) {
+            entities.spawnVfx('vfx_dust_general', worldX, worldY, c.height, 8, 0.06, 1.2);
+            netClient?.sendAction({
+              type: 'placeBlock',
+              blockType: 'tilled_soil',
+              tx: hover.tileX,
+              ty: hover.tileY,
+              tz: c.height - 1,
+              authoritative: Boolean(netClient.isHost),
+            });
+          }
         }
       } else if (tool === 'water') {
         anim = 'WATERING';
@@ -557,9 +687,16 @@ async function bootstrapV2(): Promise<void> {
       } else if (tool === 'hammer') {
         anim = 'HAMMERING';
         if (e.shiftKey) {
+          const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
           if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
             entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.3);
-            netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY });
+            netClient?.sendAction({
+              type: 'removeBlock',
+              tx: hover.tileX,
+              ty: hover.tileY,
+              tz: topZ,
+              authoritative: Boolean(netClient.isHost),
+            });
           }
         } else if (hover.canPlace) {
           const placed = world.placeBlock(selectedBlock, hover.tileX, hover.tileY, hover.targetZ, 'player');
@@ -571,6 +708,7 @@ async function bootstrapV2(): Promise<void> {
               tx: hover.tileX,
               ty: hover.tileY,
               tz: hover.targetZ,
+              authoritative: Boolean(netClient.isHost),
             });
           }
         }
@@ -644,6 +782,11 @@ async function bootstrapV2(): Promise<void> {
     startMultiplayer,
     enterGameView,
     getNetClient: () => netClient,
+    setTimeAndWeather: (mins?: number, nextWeather?: WeatherType) => {
+      if (typeof mins === 'number') gameMinutes = ((mins % (24 * 60)) + 24 * 60) % (24 * 60);
+      if (nextWeather) weather = nextWeather;
+    },
+    getEnvironment: () => ({ gameMinutes, weather }),
   };
 
   // Optional autostart query param for quick dev/test
@@ -658,13 +801,33 @@ async function bootstrapV2(): Promise<void> {
   let hudTick = 0;
   let minimapTick = 0;
   let gameMinutes = 8 * 60 + 30; // Start at 08:30 AM
+  let weather: WeatherType = 'clear';
+  let weatherTimer = 50;
+  let stormFlash = 0;
 
   function frame(now: number): void {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
 
     if (gameStarted && !isPaused) {
-      gameMinutes = (gameMinutes + dt * 2) % (24 * 60);
+      if (toolCooldown > 0) toolCooldown = Math.max(0, toolCooldown - dt);
+      gameMinutes = (gameMinutes + dt * 3) % (24 * 60);
+
+      if (!netClient || netClient.isHost) {
+        weatherTimer -= dt;
+        if (weatherTimer <= 0) {
+          weatherTimer = 45 + Math.random() * 45;
+          const r = Math.random();
+          weather = r < 0.48 ? 'clear' : r < 0.72 ? 'overcast' : r < 0.90 ? 'rain' : 'storm';
+        }
+      }
+      if (weather === 'storm') {
+        if (stormFlash > 0) stormFlash = Math.max(0, stormFlash - dt * 2.8);
+        else if (Math.random() < dt * 0.18) stormFlash = 1.0;
+      } else {
+        stormFlash = 0;
+      }
+
       hudTick += dt;
       minimapTick += dt;
 
@@ -678,7 +841,9 @@ async function bootstrapV2(): Promise<void> {
           const m = totalM % 60;
           const ampm = h24 >= 12 ? 'PM' : 'AM';
           const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-          clockEl.textContent = `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+          const phaseIcon = h24 >= 20 || h24 < 5 ? '🌙' : h24 >= 17 && h24 < 20 ? '🌇' : '☀️';
+          const weatherIcon = weather === 'storm' ? '⛈️' : weather === 'rain' ? '🌧️' : weather === 'overcast' ? '☁️' : '';
+          clockEl.textContent = `${phaseIcon} ${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}${weatherIcon ? ' · ' + weatherIcon : ''}`;
         }
 
         const nearest = entities.getNearestInteractable();
@@ -725,12 +890,16 @@ async function bootstrapV2(): Promise<void> {
       // Animals & NPCs: Host simulates & broadcasts; Guest interpolates Host state
       if (!netClient || netClient.isHost) {
         entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
-        entities.updateAnimals(dt, world, gameMinutes);
+        entities.updateAnimals(dt, world, gameMinutes, weather);
         if (netClient?.isHost) {
           entitySyncTimer += dt;
           if (entitySyncTimer >= 0.066) {
             entitySyncTimer = 0;
-            netClient.sendEntitiesSync(entities.exportEntitiesSync());
+            netClient.sendEntitiesSync({
+              ...entities.exportEntitiesSync(),
+              gameMinutes,
+              weather,
+            });
           }
         }
       } else {
@@ -742,6 +911,7 @@ async function bootstrapV2(): Promise<void> {
         netClient.sendInput(entities.player.vx, entities.player.vy, entities.player.isSprinting, ++inputSeq, dt, {
           posX: entities.playerEntity.position.x,
           posY: entities.playerEntity.position.y,
+          posZ: entities.player.z,
           facing: entities.player.facing,
           behaviorState: entities.playerEntity.anim.action || entities.playerEntity.behaviorState,
           animFrame: entities.playerEntity.anim.currentFrame,
@@ -782,6 +952,7 @@ async function bootstrapV2(): Promise<void> {
         now,
         entities,
         entities.activeTool === 'hammer',
+        { gameMinutes, weather, stormFlash },
       );
     }
 

@@ -643,6 +643,7 @@ export interface PlaceBlockOptions {
   waterLevel?: number;
   skipSupportCheck?: boolean;
   recordPlayerEdit?: boolean;
+  allowOverwrite?: boolean;
 }
 
 export interface PlaceResult {
@@ -723,7 +724,7 @@ export class BlockMap {
     if (!def) {
       return { ok: false, reason: 'Unknown block type' };
     }
-    if (this.blocks.has(blockKey(x, y, z))) {
+    if (!options.allowOverwrite && this.blocks.has(blockKey(x, y, z))) {
       return { ok: false, reason: 'Cell already occupied' };
     }
     if (options.waterLevel && options.waterLevel > z && !def.canPlaceInWater) {
@@ -867,5 +868,19 @@ export class BlockMap {
 
   getBlockCount(): number {
     return this.blocks.size;
+  }
+
+  getPlayerEdits(): Array<{ tx: number; ty: number; tz: number; blockType: BlockType | null }> {
+    const edits: Array<{ tx: number; ty: number; tz: number; blockType: BlockType | null }> = [];
+    for (const [k, record] of this.playerEdits.entries()) {
+      const [xs, ys, zs] = k.split(',');
+      edits.push({
+        tx: Number(xs),
+        ty: Number(ys),
+        tz: Number(zs),
+        blockType: record ? record.type : null,
+      });
+    }
+    return edits;
   }
 }

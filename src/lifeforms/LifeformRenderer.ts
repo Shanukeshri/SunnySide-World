@@ -171,6 +171,7 @@ export class LifeformRenderer {
     // Check if entity is human character (Player or NPC) with specialized animation state
     const derivedAction =
       entity.behaviorState === 'DEAD' ? 'DEATH' :
+      (entity.hurtTimer && entity.hurtTimer > 0 && entity.behaviorState !== 'ATTACK') ? 'HURT' :
       entity.behaviorState === 'WATERING' ? 'WATERING' :
       entity.behaviorState === 'DIG' ? 'DIG' :
       entity.behaviorState === 'ATTACK' ? 'ATTACK' :
@@ -207,10 +208,12 @@ export class LifeformRenderer {
     const drawH = config.spriteAsset.drawHeight * zoomScale;
     const originYOffset = (config.spriteAsset.originYOffset || 0) * zoomScale;
 
-    const isWorking = entity.behaviorState === 'WORKING';
+    const isWorking =
+      entity.behaviorState === 'WORKING' ||
+      (entity.behaviorState === 'WATERING' && Boolean(entity.compositeSheet?.includes('watering')));
+    const compRect = entity.compositeSheet && isWorking ? getAtlasRect(entity.compositeSheet) : null;
 
-    if (entity.compositeSheet && isWorking) {
-      const compRect = getAtlasRect(entity.compositeSheet);
+    if (entity.compositeSheet && isWorking && compRect) {
       const totalF = entity.compositeFrames || 8;
       const currentFrame = entity.anim?.currentFrame ?? Math.floor(Date.now() / 110);
       const fIndex = currentFrame % totalF;
@@ -225,7 +228,7 @@ export class LifeformRenderer {
       const destX = -48 * humanScale;
       const destY = -40 * humanScale;
 
-      if (this.masterTilesheetImg && compRect) {
+      if (this.masterTilesheetImg) {
         ctx.drawImage(
           this.masterTilesheetImg,
           compRect.x + frameX,
@@ -377,6 +380,50 @@ export class LifeformRenderer {
     }
 
     ctx.restore();
+
+    // Render NPC sleep / expression / health bar indicators
+    if (entity.type === 'NPC' && entity.behaviorState !== 'DEAD') {
+      const expr = entity.currentExpression;
+      const isSleeping = Boolean(entity.isSleeping);
+      if (isSleeping || (expr && expr.timer > 0)) {
+        ctx.save();
+        ctx.font = `bold ${Math.round(11 * zoomScale)}px sans-serif`;
+        ctx.textAlign = 'center';
+        const label = isSleeping
+          ? 'Zzz'
+          : expr?.type === 'alerted'
+          ? '!'
+          : expr?.type === 'love'
+          ? '♥'
+          : expr?.type === 'chat'
+          ? '...'
+          : '';
+        if (label) {
+          ctx.fillStyle = isSleeping ? '#93c5fd' : expr?.type === 'alerted' ? '#ef4444' : '#fde047';
+          ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+          ctx.lineWidth = 2.5;
+          const bob = Math.sin(performance.now() * 0.005 + entity.id) * 2.5;
+          const ly = screenY - 32 * zoomScale + bob;
+          ctx.strokeText(label, screenX, ly);
+          ctx.fillText(label, screenX, ly);
+        }
+        ctx.restore();
+      }
+    }
+
+    if (entity.health !== undefined && entity.maxHealth !== undefined && entity.health < entity.maxHealth && entity.health > 0) {
+      const barW = 24 * zoomScale;
+      const barH = 3.5 * zoomScale;
+      const bx = screenX - barW / 2;
+      const by = screenY - (isHuman ? 28 : 20) * zoomScale;
+      const ratio = Math.max(0, Math.min(1, entity.health / entity.maxHealth));
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+      ctx.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#eab308' : '#ef4444';
+      ctx.fillRect(bx, by, barW * ratio, barH);
+      ctx.restore();
+    }
 
     if (isTargeted) {
       ctx.save();

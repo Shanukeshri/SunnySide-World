@@ -33,6 +33,7 @@ export type SnapshotPlayer = {
   activeHotbarIndex?: number;
   behaviorState?: string;
   animFrame?: number;
+  posZ?: number;
   hopTimer?: number;
   hopOffset?: number;
   swingTimer?: number;
@@ -81,6 +82,7 @@ type PlayerPosPayload = {
   activeHotbarIndex?: number;
   behaviorState?: string;
   animFrame?: number;
+  posZ?: number;
 };
 
 type WireActionPayload = {
@@ -342,6 +344,7 @@ export class NetworkClient {
   private onStatus: (text: string, playerCount: number) => void;
   private onAction?: (action: { sessionId: string; type: string; [key: string]: any }) => void;
   private onSyncEntities?: (entities: any) => void;
+  private onPeerJoinCb?: (peerId: string) => void;
 
   constructor(options: {
     onSnapshot: (snapshot: Snapshot) => void;
@@ -349,12 +352,14 @@ export class NetworkClient {
     onStatus: (text: string, playerCount: number) => void;
     onAction?: (action: { sessionId: string; type: string; [key: string]: any }) => void;
     onSyncEntities?: (entities: any) => void;
+    onPeerJoin?: (peerId: string) => void;
   }) {
     this.onSnapshot = options.onSnapshot;
     this.onJoined = options.onJoined;
     this.onStatus = options.onStatus;
     this.onAction = options.onAction;
     this.onSyncEntities = options.onSyncEntities;
+    this.onPeerJoinCb = options.onPeerJoin;
   }
 
   public get clientId(): string {
@@ -556,6 +561,7 @@ export class NetworkClient {
         }
         if (this.connectionState === "CONNECTED") {
           this.onStatus(`Online · ${this.roomCode}`, this.peers.size + 1);
+          this.onPeerJoinCb?.(peerId);
         }
       }),
     );
@@ -571,6 +577,7 @@ export class NetworkClient {
         }
         if (this.connectionState === "CONNECTED") {
           this.onStatus(`Online · ${this.roomCode}`, this.peers.size + 1);
+          this.onPeerJoinCb?.(peerId);
         }
       }),
     );
@@ -687,6 +694,7 @@ export class NetworkClient {
       activeHotbarIndex?: number;
       posX?: number;
       posY?: number;
+      posZ?: number;
       facing?: "LEFT" | "RIGHT";
       behaviorState?: string;
       animFrame?: number;
@@ -746,7 +754,7 @@ export class NetworkClient {
   /**
    * Send critical gameplay actions (block placement/removal, animations) directly over WebRTC DataChannels.
    */
-  public sendAction(action: { type: string; [key: string]: any }) {
+  public sendAction(action: { type: string; [key: string]: any }, targetPeerId?: string) {
     if (this.connectionState !== "CONNECTED" || !this.playerAction) return;
     const payload: WireActionPayload = {
       ...action,
@@ -755,6 +763,11 @@ export class NetworkClient {
         `${this.localPeerId || "client"}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       sessionId: action.sessionId || this.localPeerId || "local",
     };
+    if (targetPeerId) {
+      if (!this.peers.has(targetPeerId)) return;
+      this.playerAction.send(payload, { target: targetPeerId }).catch(() => {});
+      return;
+    }
     if (this.peers.size === 0) return;
     this.playerAction.send(payload).catch(() => {});
   }
@@ -814,6 +827,7 @@ export class NetworkClient {
         activeHotbarIndex: pos?.activeHotbarIndex,
         behaviorState: pos?.behaviorState,
         animFrame: pos?.animFrame,
+        posZ: pos?.posZ,
       });
     }
 
@@ -844,6 +858,7 @@ export class NetworkClient {
         activeHotbarIndex: pos?.activeHotbarIndex,
         behaviorState: pos?.behaviorState,
         animFrame: pos?.animFrame,
+        posZ: pos?.posZ,
       });
     }
 

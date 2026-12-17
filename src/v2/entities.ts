@@ -263,6 +263,7 @@ export class EntityManagerV2 {
   private lastPlayerAnimAction = 'IDLE';
   private runDustTimer = 0;
   private wasJumping = false;
+  private nightSpawnTimer = 0;
   public activeTool: V2ToolType = 'hammer';
   public fishingState: 'NONE' | 'CASTING' | 'WAITING' | 'REELING' | 'CAUGHT' = 'NONE';
   public fishingTimer = 0;
@@ -452,6 +453,13 @@ export class EntityManagerV2 {
               const nid = this.nextEntityId++;
               const role = wanderRoles[nid % wanderRoles.length];
               const npc = new NPC(nid, SPECIES_CONFIGS.villager, cell.x + 0.5, cell.y + 0.5, cell.x + 0.5, cell.y + 0.5, role);
+              // Assign nearest house/shelter prop as bedLocation so villagers sleep near homes at night
+              const shelter = chunk.props.find((pr) => pr.type.includes('house') || pr.type.includes('cottage') || pr.type.includes('smith') || pr.type.includes('tavern'));
+              if (shelter) {
+                npc.bedLocation = { x: shelter.x + 0.5, y: shelter.y + 2.2 };
+                npc.homeX = shelter.x + 0.5;
+                npc.homeY = shelter.y + 2.2;
+              }
               this.npcs.push(npc);
               this.visualZ.set(nid, cell.height);
               break;
@@ -461,14 +469,14 @@ export class EntityManagerV2 {
 
         if (this.animals.length >= 160) continue;
 
-        // 1b. Spawn Goblin & Skeleton enemies in forests, ruins, and crystal groves
-        if (this.enemies.length < 28 && seededRand(seedBase, 19) < 0.65) {
+        // 1b. Spawn Goblin & Skeleton enemies only in dark ruins/crystal groves during initial chunk load
+        if (this.enemies.length < 12 && seededRand(seedBase, 19) < 0.25) {
           for (let attempt = 0; attempt < 4; attempt++) {
             const lx = 3 + Math.floor(seededRand(seedBase, 90 + attempt * 2) * 10);
             const ly = 3 + Math.floor(seededRand(seedBase, 91 + attempt * 2) * 10);
             const cell = chunk.cells[ly * 16 + lx];
-            if (cell && cell.waterLevel === 0 && cell.slope <= 1 && Math.hypot(cell.x - 18, cell.y - 12) > 10) {
-              const isSkel = cell.biome === 'swamp_ruins' || cell.biome === 'crystal_grove' || seededRand(seedBase, 95) < 0.45;
+            if (cell && cell.waterLevel === 0 && cell.slope <= 1 && (cell.biome === 'swamp_ruins' || cell.biome === 'crystal_grove') && Math.hypot(cell.x - 18, cell.y - 12) > 14) {
+              const isSkel = cell.biome === 'swamp_ruins' || seededRand(seedBase, 95) < 0.45;
               const eid = this.nextEntityId++;
               this.enemies.push({
                 id: eid,
@@ -581,29 +589,45 @@ export class EntityManagerV2 {
     const prevY = pe.position.y;
     pe.updatePlayer(dt, this.detector);
 
-    // Enforce 2.5D cliff-wall traversal check on tile change (block climbing up >= 2, allow dropping down ledges onto walkable ground)
-    if (
-      Math.floor(prevX) !== Math.floor(pe.position.x) ||
-      Math.floor(prevY) !== Math.floor(pe.position.y)
-    ) {
-      const toTx = Math.floor(pe.position.x);
-      const toTy = Math.floor(pe.position.y);
-      const trav = world.canTraverse(
-        Math.floor(prevX),
-        Math.floor(prevY),
-        toTx,
-        toTy
-      );
+    // Enforce 2.5D cliff-wall traversal check on tile change with axis-sliding and airborne clearance
+    const curVisZ = this.visualZ.get(pe.id) ?? this.getGroundZ(prevX, prevY, world);
+    const canStepTile = (fromTx: number, fromTy: number, toTx: number, toTy: number): boolean => {
+      if (fromTx === toTx && fromTy === toTy) return true;
+      const trav = world.canTraverse(fromTx, fromTy, toTx, toTy);
       const playerVz = this.verticalVel.get(pe.id) ?? 0;
-      const mustJumpToStepUp = trav.reason === 'step_up' && !pe.isJumping && playerVz <= 0;
-      if (!trav.walkable || mustJumpToStepUp) {
-        const destCell = world.getTerrainCell(toTx, toTy);
-        const canDropDown =
-          trav.reason === 'cliff_wall' &&
-          trav.deltaZ < 0 &&
-          destCell &&
-          (destCell.waterLevel === 0 || destCell.waterType === 'pond');
-        if (!canDropDown) {
+      const isAirborne = pe.isJumping || curVisZ > trav.fromZ + 0.15;
+      const mustJumpToStepUp = trav.reason === 'step_up' && !isAirborne && playerVz <= 0;
+      if (trav.walkable && !mustJumpToStepUp) return true;
+
+      // Allow stepping onto a tile at or below our current airborne height
+      if (isAirborne && trav.toZ <= Math.ceil(curVisZ) && this.detector.isWalkable(toTx + 0.5, toTy + 0.5)) {
+        return true;
+      }
+
+      const destCell = world.getTerrainCell(toTx, toTy);
+      const topZ = world.blockMap.getColumnTopZ(toTx, toTy);
+      const topBlock = topZ >= 0 ? world.blockMap.getBlock(toTx, toTy, topZ) : undefined;
+      const destWalkableBlock = !topBlock || BLOCK_DEFS[topBlock.type].walkableTop;
+      return Boolean(
+        trav.reason === 'cliff_wall' &&
+        trav.deltaZ < 0 &&
+        destWalkableBlock &&
+        destCell &&
+        (destCell.waterLevel === 0 || destCell.waterType === 'pond')
+      );
+    };
+
+    const fromTx = Math.floor(prevX);
+    const fromTy = Math.floor(prevY);
+    const toTx = Math.floor(pe.position.x);
+    const toTy = Math.floor(pe.position.y);
+    if (fromTx !== toTx || fromTy !== toTy) {
+      if (!canStepTile(fromTx, fromTy, toTx, toTy)) {
+        if (fromTx !== toTx && canStepTile(fromTx, fromTy, toTx, fromTy)) {
+          pe.position.y = prevY;
+        } else if (fromTy !== toTy && canStepTile(fromTx, fromTy, fromTx, toTy)) {
+          pe.position.x = prevX;
+        } else {
           pe.position.x = prevX;
           pe.position.y = prevY;
         }
@@ -963,10 +987,12 @@ export class EntityManagerV2 {
     return best;
   }
 
-  updateAnimals(dt: number, world: WorldV2, gameMinutes = 8 * 60 + 30): void {
+  updateAnimals(dt: number, world: WorldV2, gameMinutes = 8 * 60 + 30, weather: 'clear' | 'overcast' | 'rain' | 'storm' = 'clear'): void {
     const hour = Math.floor(gameMinutes / 60) % 24;
+    const isNight = hour >= 20 || hour < 5;
+    const isDuskOrNight = hour >= 19 || hour < 5;
     const timeOfDay =
-      hour >= 21 || hour < 5
+      isNight
         ? 'Night'
         : hour < 9
         ? 'Morning'
@@ -979,8 +1005,16 @@ export class EntityManagerV2 {
       findRoleWorkspot: (role: NPCRole, x: number, y: number) => this.findRoleWorkspotInV2(world, role, x, y),
     };
 
+    // 0. Dynamic Night/Storm Enemy Spawning & Dawn Sunlight Burn
+    this.updateNightEnemySpawning(dt, world, isDuskOrNight, weather);
+
     // 1. Update Animals using Animal.updateAI (with flocking) + LivingEntity.updateMovement
-    for (const a of this.animals) {
+    for (let i = this.animals.length - 1; i >= 0; i--) {
+      const a = this.animals[i];
+      if (!a.isActive && a.behaviorState === 'DEAD') {
+        this.animals.splice(i, 1);
+        continue;
+      }
       if (Math.hypot(a.position.x - this.playerEntity.position.x, a.position.y - this.playerEntity.position.y) > 30) {
         continue;
       }
@@ -1007,26 +1041,20 @@ export class EntityManagerV2 {
     }
 
     // 2. Update NPCs using NPC.updateAI + LivingEntity.updateMovement (handles idle/walk/working frames)
-    for (const n of this.npcs) {
+    for (let i = this.npcs.length - 1; i >= 0; i--) {
+      const n = this.npcs[i];
+      if (!n.isActive && n.behaviorState === 'DEAD') {
+        this.npcs.splice(i, 1);
+        continue;
+      }
       if (Math.hypot(n.position.x - this.playerEntity.position.x, n.position.y - this.playerEntity.position.y) > 32) {
         continue;
       }
 
-      // Guards & Guides actively engage nearby hostile enemies instead of swinging at empty air
-      if ((n.role === 'guard' || n.role === 'guide') && !n.combatTarget) {
-        let nearestEnemy: V2Enemy | null = null;
-        let minEDist = 6.5;
-        for (const en of this.enemies) {
-          if (en.state === 'DEAD') continue;
-          const d = Math.hypot(en.x - n.position.x, en.y - n.position.y);
-          if (d < minEDist) {
-            minEDist = d;
-            nearestEnemy = en;
-          }
-        }
-        if (nearestEnemy) {
-          n.combatTarget = { id: nearestEnemy.id, type: 'enemy', x: nearestEnemy.x, y: nearestEnemy.y };
-          n.onAttackHit = (target) => {
+      // Wire NPC retaliation / guard combat hit callback
+      if (!n.onAttackHit) {
+        n.onAttackHit = (target) => {
+          if (target.type === 'enemy') {
             const en = this.enemies.find((e) => e.id === target.id && e.state !== 'DEAD');
             if (!en) return;
             en.hp -= n.attackDamage;
@@ -1040,7 +1068,36 @@ export class EntityManagerV2 {
               en.frame = 0;
               en.frameTimer = 0;
             }
-          };
+          } else if (target.type === 'player' && target.id === 'local' && !this.isDead) {
+            if (!this.playerEntity.isGuarding) {
+              this.hurtTimer = 0.45;
+              this.playerEntity.health = Math.max(0, this.playerEntity.health - n.attackDamage);
+              this.player.health = this.playerEntity.health;
+              if (this.playerEntity.health <= 0) {
+                this.isDead = true;
+                this.deathTimer = 2.0;
+              }
+            } else {
+              this.spawnVfx('vfx_glint_2', this.playerEntity.position.x, this.playerEntity.position.y - 0.3, this.player.z, 4, 0.06, 1.4);
+            }
+          }
+        };
+      }
+
+      // Guards & Guides actively engage nearby hostile enemies (wider patrol awareness at night)
+      if ((n.role === 'guard' || n.role === 'guide') && !n.combatTarget && n.behaviorState !== 'DEAD') {
+        let nearestEnemy: V2Enemy | null = null;
+        let minEDist = isDuskOrNight ? 11.5 : 7.0;
+        for (const en of this.enemies) {
+          if (en.state === 'DEAD') continue;
+          const d = Math.hypot(en.x - n.position.x, en.y - n.position.y);
+          if (d < minEDist) {
+            minEDist = d;
+            nearestEnemy = en;
+          }
+        }
+        if (nearestEnemy) {
+          n.combatTarget = { id: nearestEnemy.id, type: 'enemy', x: nearestEnemy.x, y: nearestEnemy.y };
         }
       } else if (n.combatTarget && n.combatTarget.type === 'enemy') {
         const en = this.enemies.find((e) => e.id === n.combatTarget?.id && e.state !== 'DEAD');
@@ -1050,6 +1107,22 @@ export class EntityManagerV2 {
         } else {
           n.combatTarget = null;
           n.behaviorState = 'IDLE';
+        }
+      } else if (n.combatTarget && n.combatTarget.type === 'player') {
+        if (this.isDead) {
+          n.combatTarget = null;
+          n.behaviorState = 'IDLE';
+        } else if (n.combatTarget.id === 'local') {
+          n.combatTarget.x = this.playerEntity.position.x;
+          n.combatTarget.y = this.playerEntity.position.y;
+        } else if (typeof n.combatTarget.id === 'string') {
+          const rp = this.remotePlayers.get(n.combatTarget.id);
+          if (rp) {
+            n.combatTarget.x = rp.entity.position.x;
+            n.combatTarget.y = rp.entity.position.y;
+          } else {
+            n.combatTarget = null;
+          }
         }
       }
 
@@ -1071,9 +1144,21 @@ export class EntityManagerV2 {
       const ngz = this.getGroundZ(n.position.x, n.position.y, world);
       const nvz = this.verticalVel.get(n.id) ?? 0;
       if (Math.abs(nz - ngz) > 0.1 || Math.abs(nvz) > 0.5) {
-        n.anim.action = 'JUMP';
+        if (n.anim.action !== 'JUMP') {
+          n.anim.action = 'JUMP';
+          n.anim.currentFrame = 0;
+          n.anim.frameTimer = 0;
+        } else {
+          n.anim.frameTimer += dt;
+          if (n.anim.frameTimer >= 0.07) {
+            n.anim.frameTimer = 0;
+            n.anim.currentFrame = (n.anim.currentFrame + 1) % 9;
+          }
+        }
       } else if (n.anim.action === 'JUMP') {
-        n.anim.action = n.movement.isMoving ? 'WALK' : 'IDLE';
+        n.anim.action = undefined;
+        n.anim.currentFrame = 0;
+        n.anim.frameTimer = 0;
       }
     }
 
@@ -1237,30 +1322,175 @@ export class EntityManagerV2 {
     }
   }
 
-  public damageNearbyEnemies(worldX: number, worldY: number, dmg = 18): boolean {
+  private updateNightEnemySpawning(
+    dt: number,
+    world: WorldV2,
+    isDuskOrNight: boolean,
+    weather: 'clear' | 'overcast' | 'rain' | 'storm'
+  ): void {
+    // Burn exposed enemies in daylight (unless storming)
+    if (!isDuskOrNight && weather !== 'storm') {
+      for (const en of this.enemies) {
+        if (en.state === 'DEAD') continue;
+        const cell = world.getTerrainCell(Math.floor(en.x), Math.floor(en.y));
+        if (cell && cell.biome !== 'swamp_ruins') {
+          en.hp -= dt * 7;
+          if (en.hurtTimer <= 0) en.hurtTimer = 0.2;
+          if (en.hp <= 0) {
+            en.state = 'DEAD';
+            en.deathTimer = 1.2;
+            en.frame = 0;
+            en.frameTimer = 0;
+          }
+        }
+      }
+      return;
+    }
+
+    // Spawn night/storm monsters around players (2 per wave)
+    this.nightSpawnTimer -= dt;
+    if (this.nightSpawnTimer > 0 || this.enemies.length >= 24) return;
+    this.nightSpawnTimer = weather === 'storm' ? 3.5 : 4.5;
+
+    const anchors: Array<{ x: number; y: number }> = [
+      { x: this.playerEntity.position.x, y: this.playerEntity.position.y },
+    ];
+    for (const rp of this.remotePlayers.values()) {
+      anchors.push({ x: rp.entity.position.x, y: rp.entity.position.y });
+    }
+    const anchor = anchors[Math.floor(Math.random() * anchors.length)];
+
+    let spawned = 0;
+    for (let attempt = 0; attempt < 8 && spawned < 2; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 8 + Math.random() * 10;
+      const sx = anchor.x + Math.cos(angle) * dist;
+      const sy = anchor.y + Math.sin(angle) * dist;
+      const tx = Math.floor(sx);
+      const ty = Math.floor(sy);
+      world.ensureChunksAround(tx, ty, 1);
+      const cell = world.getTerrainCell(tx, ty);
+      if (cell && cell.waterLevel === 0 && cell.slope <= 1 && this.detector.isWalkable(sx, sy)) {
+        const isSkel = Math.random() < 0.45;
+        const eid = this.nextEntityId++;
+        this.enemies.push({
+          id: eid,
+          type: isSkel ? 'skeleton' : 'goblin',
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          hp: isSkel ? 45 : 35,
+          maxHp: isSkel ? 45 : 35,
+          speed: isSkel ? 2.15 : 2.55,
+          damage: isSkel ? 10 : 8,
+          state: 'IDLE',
+          patrolTimer: 1.0,
+          attackCooldown: 0,
+          hurtTimer: 0,
+          deathTimer: 0,
+          facing: 'LEFT',
+          frame: 0,
+          frameTimer: 0,
+        });
+        this.visualZ.set(eid, cell.height);
+        spawned++;
+      }
+    }
+  }
+
+  public damageNearbyEnemies(
+    worldX: number,
+    worldY: number,
+    dmg = 18,
+    attackerX = this.playerEntity.position.x,
+    attackerY = this.playerEntity.position.y,
+    attackerId: string = 'local',
+    applyAuthoritative = true
+  ): boolean {
     let hit = false;
+
+    // 1. Enemies
     for (const en of this.enemies) {
       if (en.state === 'DEAD') continue;
-      if (Math.hypot(en.x - worldX, en.y - worldY) < 2.2 || Math.hypot(en.x - this.playerEntity.position.x, en.y - this.playerEntity.position.y) < 1.9) {
-        en.hp -= dmg;
-        en.hurtTimer = 0.35;
-        en.frame = 0;
-        const ang = Math.atan2(en.y - this.playerEntity.position.y, en.x - this.playerEntity.position.x);
-        const kx = en.x + Math.cos(ang) * 0.4;
-        const ky = en.y + Math.sin(ang) * 0.4;
-        if (this.detector.isWalkable(kx, ky)) {
-          en.x = kx;
-          en.y = ky;
+      if (Math.hypot(en.x - worldX, en.y - worldY) < 2.2 || Math.hypot(en.x - attackerX, en.y - attackerY) < 1.9) {
+        if (applyAuthoritative) {
+          en.hp -= dmg;
+          en.hurtTimer = 0.35;
+          en.frame = 0;
+          const ang = Math.atan2(en.y - attackerY, en.x - attackerX);
+          const kx = en.x + Math.cos(ang) * 0.4;
+          const ky = en.y + Math.sin(ang) * 0.4;
+          if (this.detector.isWalkable(kx, ky)) {
+            en.x = kx;
+            en.y = ky;
+          }
+          if (en.hp <= 0) {
+            en.state = 'DEAD';
+            en.deathTimer = 1.2;
+            en.frame = 0;
+            if (attackerId === 'local') this.player.stone += 1;
+          }
         }
         this.spawnVfx('vfx_glint_2', en.x, en.y - 0.3, this.player.z, 4, 0.06, 1.6);
-        if (en.hp <= 0) {
-          en.state = 'DEAD';
-          en.deathTimer = 1.2;
-          en.frame = 0;
-        }
         hit = true;
       }
     }
+
+    // 2. NPCs & Guards
+    for (const n of this.npcs) {
+      if (n.behaviorState === 'DEAD') continue;
+      if (Math.hypot(n.position.x - worldX, n.position.y - worldY) < 2.0 || Math.hypot(n.position.x - attackerX, n.position.y - attackerY) < 1.7) {
+        if (applyAuthoritative) {
+          n.onDamaged(dmg, attackerX, attackerY, 'player', attackerId);
+          if (n.health <= 0) {
+            n.behaviorState = 'DEAD';
+            n.deathTimer = 1.3;
+          }
+          // Nearby guards defend attacked villagers!
+          for (const g of this.npcs) {
+            if (g.id !== n.id && (g.role === 'guard' || g.role === 'guide') && g.behaviorState !== 'DEAD') {
+              if (Math.hypot(g.position.x - n.position.x, g.position.y - n.position.y) < 14) {
+                g.combatTarget = { id: attackerId, type: 'player', x: attackerX, y: attackerY };
+                g.currentExpression = { type: 'alerted', timer: 4.0 };
+              }
+            }
+          }
+        }
+        this.spawnVfx('vfx_glint_2', n.position.x, n.position.y - 0.3, this.getEntityZ(n.id, n.position.x, n.position.y, undefined as any), 4, 0.06, 1.4);
+        hit = true;
+      }
+    }
+
+    // 3. Animals (cow, sheep, pig, chicken, duck, rabbit, deer)
+    for (const a of this.animals) {
+      if (a.behaviorState === 'DEAD') continue;
+      if (Math.hypot(a.position.x - worldX, a.position.y - worldY) < 2.0 || Math.hypot(a.position.x - attackerX, a.position.y - attackerY) < 1.7) {
+        if (applyAuthoritative) {
+          a.takeDamage(dmg);
+          a.hurtTimer = 0.35;
+          const ang = Math.atan2(a.position.y - attackerY, a.position.x - attackerX);
+          const fx = a.position.x + Math.cos(ang) * 5;
+          const fy = a.position.y + Math.sin(ang) * 5;
+          if (this.detector.isWalkable(fx, fy)) {
+            a.setTarget(fx, fy);
+          }
+          if (a.health <= 0) {
+            a.behaviorState = 'DEAD';
+            a.deathTimer = 1.0;
+            a.clearTarget();
+            if (attackerId === 'local') {
+              this.player.hunger = Math.min(100, this.player.hunger + 18);
+              this.player.health = Math.min(100, this.player.health + 8);
+              this.playerEntity.health = this.player.health;
+            }
+          }
+        }
+        this.spawnVfx('vfx_dust_general', a.position.x, a.position.y - 0.2, this.player.z, 6, 0.06, 1.3);
+        hit = true;
+      }
+    }
+
     return hit;
   }
 
@@ -1276,7 +1506,8 @@ export class EntityManagerV2 {
     isSprinting: boolean,
     world: WorldV2,
     dt = 0.016,
-    remoteAction?: string
+    remoteAction?: string,
+    remoteZ?: number
   ): void {
     let rp = this.remotePlayers.get(sessionId);
     const cell = world.getTerrainCell(Math.floor(x), Math.floor(y));
@@ -1310,7 +1541,13 @@ export class EntityManagerV2 {
       rp.hairstyle = hairstyle || rp.hairstyle;
       rp.x = x;
       rp.y = y;
-      rp.z = this.getEntityZ(rp.entity.id, x, y, world, dt);
+      const physZ = this.getEntityZ(rp.entity.id, x, y, world, dt);
+      if (typeof remoteZ === 'number') {
+        rp.z = rp.z + (remoteZ - rp.z) * Math.min(1, dt * 18);
+        this.visualZ.set(rp.entity.id, rp.z);
+      } else {
+        rp.z = physZ;
+      }
       rp.vx = vx;
       rp.vy = vy;
       rp.facing = facing;
@@ -1365,7 +1602,6 @@ export class EntityManagerV2 {
     }
     rp.entity.behaviorState = rp.behaviorState;
     rp.entity.updateJumpAnimation(dt);
-    this.getEntityZ(rp.entity.id, x, y, world, dt);
   }
 
   public triggerRemoteAction(
@@ -1423,9 +1659,10 @@ export class EntityManagerV2 {
   }
 
   public exportEntitiesSync(): {
-    animals: Array<{ id: number; sp: SpeciesType; x: number; y: number; fx: boolean; bs: string; af: number }>;
-    npcs: Array<{ id: number; role: NPCRole; x: number; y: number; fx: boolean; bs: string; af: number; ex: string | null }>;
-    enemies: Array<{ id: number; type: V2Enemy['type']; x: number; y: number; st: string; fx: string; fr: number; hp: number }>;
+    animals: Array<{ id: number; sp: SpeciesType; x: number; y: number; fx: boolean; bs: string; af: number; hp: number; ht: boolean }>;
+    npcs: Array<{ id: number; role: NPCRole; x: number; y: number; fx: boolean; bs: string; af: number; ex: string | null; hp: number; ht: boolean; sl: boolean }>;
+    enemies: Array<{ id: number; type: V2Enemy['type']; x: number; y: number; st: string; fx: string; fr: number; hp: number; ht: boolean }>;
+    birds: Array<{ id: number; x: number; y: number; vx: number; vy: number; fr: number }>;
   } {
     return {
       animals: this.animals.map((a) => ({
@@ -1436,6 +1673,8 @@ export class EntityManagerV2 {
         fx: a.anim.flipX,
         bs: a.behaviorState,
         af: a.anim.currentFrame,
+        hp: Math.round(a.health),
+        ht: Boolean(a.hurtTimer && a.hurtTimer > 0),
       })),
       npcs: this.npcs.map((n) => ({
         id: n.id,
@@ -1446,6 +1685,9 @@ export class EntityManagerV2 {
         bs: n.behaviorState,
         af: n.anim.currentFrame,
         ex: n.currentExpression ? n.currentExpression.type : null,
+        hp: Math.round(n.health),
+        ht: Boolean(n.hurtTimer && n.hurtTimer > 0),
+        sl: Boolean(n.isSleeping),
       })),
       enemies: this.enemies.map((e) => ({
         id: e.id,
@@ -1455,13 +1697,22 @@ export class EntityManagerV2 {
         st: e.state,
         fx: e.facing,
         fr: e.frame,
-        hp: e.hp,
+        hp: Math.round(e.hp),
+        ht: e.hurtTimer > 0,
+      })),
+      birds: this.birds.map((b) => ({
+        id: b.id,
+        x: Math.round(b.x * 100) / 100,
+        y: Math.round(b.y * 100) / 100,
+        vx: Math.round(b.vx * 100) / 100,
+        vy: Math.round(b.vy * 100) / 100,
+        fr: b.frame,
       })),
     };
   }
 
   public applyEntitiesSync(
-    data: { animals?: any[]; npcs?: any[]; enemies?: any[] },
+    data: { animals?: any[]; npcs?: any[]; enemies?: any[]; birds?: any[] },
     world: WorldV2,
     interpolator?: { push: (id: string, x: number, y: number, vx?: number, vy?: number) => void }
   ): void {
@@ -1480,6 +1731,8 @@ export class EntityManagerV2 {
         a.anim.flipX = Boolean(sa.fx);
         a.behaviorState = sa.bs || 'IDLE';
         a.anim.currentFrame = sa.af ?? 0;
+        if (typeof sa.hp === 'number') a.health = sa.hp;
+        a.hurtTimer = sa.ht ? 0.25 : 0;
         if (interpolator) {
           interpolator.push(`animal_${a.id}`, sa.x, sa.y, 0, 0);
         } else {
@@ -1504,6 +1757,9 @@ export class EntityManagerV2 {
         n.anim.flipX = Boolean(sn.fx);
         n.behaviorState = sn.bs || 'IDLE';
         n.anim.currentFrame = sn.af ?? 0;
+        if (typeof sn.hp === 'number') n.health = sn.hp;
+        n.hurtTimer = sn.ht ? 0.25 : 0;
+        n.isSleeping = Boolean(sn.sl);
         if (sn.ex) {
           n.currentExpression = { type: sn.ex, timer: 1.5 };
         } else if (n.currentExpression && now > 0) {
@@ -1553,6 +1809,7 @@ export class EntityManagerV2 {
         e.facing = se.fx || 'LEFT';
         e.frame = se.fr ?? 0;
         e.hp = se.hp ?? e.hp;
+        e.hurtTimer = se.ht ? 0.25 : 0;
         if (interpolator) {
           interpolator.push(`enemy_${e.id}`, se.x, se.y, 0, 0);
         } else {
@@ -1562,6 +1819,36 @@ export class EntityManagerV2 {
         nextEnemies.push(e);
       }
       this.enemies = nextEnemies;
+    }
+
+    if (Array.isArray(data.birds)) {
+      const byId = new Map(this.birds.map((b) => [b.id, b]));
+      const nextBirds: V2Bird[] = [];
+      for (const sb of data.birds) {
+        let b = byId.get(sb.id);
+        if (!b) {
+          b = {
+            id: sb.id,
+            x: sb.x,
+            y: sb.y,
+            vx: sb.vx ?? 0,
+            vy: sb.vy ?? 0,
+            frame: sb.fr ?? 0,
+            timer: 0,
+          };
+        } else {
+          b.vx = sb.vx ?? b.vx;
+          b.vy = sb.vy ?? b.vy;
+        }
+        if (interpolator) {
+          interpolator.push(`bird_${b.id}`, sb.x, sb.y, sb.vx ?? 0, sb.vy ?? 0);
+        } else {
+          b.x = sb.x;
+          b.y = sb.y;
+        }
+        nextBirds.push(b);
+      }
+      this.birds = nextBirds;
     }
   }
 
@@ -1589,9 +1876,21 @@ export class EntityManagerV2 {
       const ngz = this.getGroundZ(n.position.x, n.position.y, world);
       const nvz = this.verticalVel.get(n.id) ?? 0;
       if (Math.abs(nz - ngz) > 0.1 || Math.abs(nvz) > 0.5) {
-        n.anim.action = 'JUMP';
+        if (n.anim.action !== 'JUMP') {
+          n.anim.action = 'JUMP';
+          n.anim.currentFrame = 0;
+          n.anim.frameTimer = 0;
+        } else {
+          n.anim.frameTimer += dt;
+          if (n.anim.frameTimer >= 0.07) {
+            n.anim.frameTimer = 0;
+            n.anim.currentFrame = (n.anim.currentFrame + 1) % 9;
+          }
+        }
       } else if (n.anim.action === 'JUMP') {
-        n.anim.action = n.movement.isMoving ? 'WALK' : 'IDLE';
+        n.anim.action = undefined;
+        n.anim.currentFrame = 0;
+        n.anim.frameTimer = 0;
       }
     }
     for (const e of this.enemies) {
@@ -1600,6 +1899,30 @@ export class EntityManagerV2 {
       e.y = res.y;
       this.getEntityZ(e.id, e.x, e.y, world, dt);
     }
-    this.updateEffectsAndBirds(dt);
+    for (const b of this.birds) {
+      const res = interpolator.getInterpolatedEntity(`bird_${b.id}`, b.x, b.y, dt);
+      b.x = res.x;
+      b.y = res.y;
+      b.timer += dt;
+      if (b.timer >= 0.12) {
+        b.timer = 0;
+        b.frame = (b.frame + 1) % 4;
+      }
+    }
+    for (let i = this.vfx.length - 1; i >= 0; i--) {
+      const v = this.vfx[i];
+      v.timer += dt;
+      if (v.timer >= v.speed) {
+        v.timer = 0;
+        v.frame++;
+        if (v.frame >= v.totalFrames) this.vfx.splice(i, 1);
+      }
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      pt.y += pt.vy * dt;
+      if (pt.life <= 0) this.particles.splice(i, 1);
+    }
   }
 }
