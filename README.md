@@ -1,6 +1,6 @@
 # 🌻 SunnySide World
 
-Welcome to **SunnySide World** — a cozy, pixel-art 2.5D survival sandbox where you can build a homestead, hang out with surprisingly busy villagers, survive the night, and invite your friends over with zero servers to set up.
+Welcome to **SunnySide World** — a cozy, pixel-art 2.5D survival sandbox where you can build a homestead, hang out with surprisingly busy villagers, survive the night, and invite your friends over with zero game servers to set up.
 
 Think *Minecraft* vibes meets a sunny little village that gets noticeably less sunny once the sun goes down.
 
@@ -34,12 +34,47 @@ Think *Minecraft* vibes meets a sunny little village that gets noticeably less s
 
 ---
 
-## ⚙️ How It Works Under the Hood
+## ⚙️ Technical Architecture & Stack
 
-SunnySide World is built to feel like a full multiplayer sandbox right inside a browser tab, without needing a traditional game server:
+SunnySide World runs **100% client-side in the browser** — from procedural world generation and 2.5D rendering to peer-to-peer multiplayer networking — with only static asset hosting needed.
 
-- **Deterministic Seeded World Generation:** Instead of streaming massive map files over the network, every player generates the exact same terrain, biomes, elevation layers, villages, and props on the fly from a shared world seed, chunk by chunk as you explore.
-- **2.5D Depth-Sorted Canvas & Lighting:** The renderer draws terrain columns, vertical cliff faces, swaying trees, buildings, and characters in strict back-to-front depth order so you can walk behind roofs and jump across height levels naturally. At night or during storms, an offscreen lighting layer tints the scene and punches out soft radial light pools around players and fire sources.
-- **Serverless Peer-to-Peer Multiplayer:** Players discover each other through decentralized Nostr signaling relays and connect directly browser-to-browser over encrypted WebRTC DataChannels, backed by STUN and TURN servers so friends on different networks can still connect reliably.
-- **Smooth Movement with Snapshot Interpolation:** Player and creature positions are broadcast at a steady tick rate and smoothed out on receiving screens using snapshot buffering and interpolation, keeping fast-moving birds, animals, enemies, and remote players gliding smoothly instead of jittering.
-- **Host-Authoritative Conflict Resolution:** While players get instant local feedback when moving or placing blocks, the Host acts as the source of truth for world edits, entity AI, combat, time of day, and weather. If two players place different blocks in the exact same spot at the exact same millisecond, the Host resolves the tie and broadcasts the winning block so everyone's world stays 100% in sync. Late-joining friends also receive a catch-up sync of all player-made changes as soon as they enter.
+### 🧰 Core Technologies
+- **Language & Build:** TypeScript + **Vite** for bundling and development, with a lightweight **Node.js** HTTP static server (and `/health` endpoint) or static edge hosting (e.g., Cloudflare Workers).
+- **Rendering:** Native **HTML5 Canvas 2D API** with pixel-art nearest-neighbor scaling (`imageSmoothingEnabled = false`) and a pre-packed master sprite atlas.
+- **P2P Transport & Signaling:** **Trystero** (`trystero`) over encrypted **WebRTC DataChannels** (`RTCDataChannel`), using decentralized **Nostr** WebSocket relays (`wss://relay.damus.io`, `wss://nos.lol`, `wss://relay.nostr.band`, `wss://nostr.mom`, `wss://offchain.pub`) for SDP offer/answer and ICE candidate exchange.
+- **NAT Traversal:** Public **STUN** servers (Google, Cloudflare, Twilio) paired with **TURN** relay servers (OpenRelay over UDP/TCP ports 80 and 443) so players behind different networks, mobile hotspots, or symmetric NATs can still establish peer connections.
+- **Motion Smoothing:** **`@geckos.io/snapshot-interpolation`** for jitter-free entity and remote-player interpolation.
+
+### 🏗️ How the Systems Interact
+
+```mermaid
+flowchart LR
+  Host["Host Browser (Authoritative Sim)"] <-->|"Nostr WSS Relays (SDP / ICE Signaling)"| Guest["Guest Browser (Interpolated Client)"]
+  Host <-->|"WebRTC DataChannels (STUN / TURN)"| Guest
+  Host -->|"worldMeta + profile (SharedState)"| Guest
+  Host -->|"~15Hz syncEntities (NPCs, Animals, Enemies, Birds, Time, Weather)"| Guest
+  Host <-->|"~30Hz playerPos (X, Y, Z, Velocity, Facing, Anim)"| Guest
+  Guest -->|"playerAction (placeBlock, removeBlock, attackAt, requestWorldSync)"| Host
+  Host -->|"Authoritative Block Resolution + worldSync"| Guest
+```
+
+1. **Deterministic Seeded World & Voxel Column Engine**
+   - When a Host starts a room, a random 8-digit world seed is generated and published to a synchronized `worldMeta` shared state.
+   - Instead of transferring terrain over the network, every peer independently generates identical **16×16 terrain chunks** from that seed (elevation heightmaps, river/pond hydrology, biome transitions, procedural houses, and props).
+   - Each `(x, y)` column stores a vertical stack of blocks (Z levels `0` to `36`) along with a `playerEdits` delta map tracking every block placed or removed by players.
+
+2. **2.5D Depth-Sorted Renderer & Dynamic Lighting Pipeline**
+   - Every frame, the Canvas 2D renderer walks visible tiles in strict back-to-front `(y, x)` order: drawing base terrain faces, vertical cliff walls, auto-tiled roads/walls, props, and Y-sorted entities.
+   - **Layered Character Compositing:** Human characters (players and NPCs) are composited dynamically from separate base-body, hairstyle, and tool/weapon sprite strips (or role-specific composite work strips), while animals have baked shadow puddles stripped into a clean ground-anchored shadow.
+   - **Offscreen Atmosphere & Light Masking:** At dusk, night, or during storms, an offscreen secondary 2D canvas fills with ambient darkness/tint and uses `destination-out` radial gradients to punch out warm light pools around players, campfires, torches, and lanterns, followed by weather particles (diagonal rain streaks and lightning flashes).
+
+3. **Zero-Backend WebRTC Multiplayer & Host Migration**
+   - **Room Discovery:** Both Host and Guest join a Trystero room keyed by the 5-letter invite code over Nostr WebSocket relays. Once WebRTC DataChannels open, `worldMeta` delivers the world seed and `hostPeerId`.
+   - **Catch-Up Sync:** As soon as the Guest regenerates the world from the shared seed, it sends a `requestWorldSync` action; the Host replies with the `playerEdits` delta log, current `gameMinutes`, `weather`, and an immediate `syncEntities` snapshot so late joiners see every player-built structure, villager, and creature right away.
+   - **Automatic Host Election:** If the Host disconnects, remaining peers deterministically elect the lowest sorted `peerId` as the new Host and update `worldMeta`, seamlessly taking over AI, weather, and conflict resolution.
+
+4. **Snapshot Interpolation & Host-Authoritative Conflict Resolution**
+   - **Movement & Smoothing:** Local players move with zero-latency client-side prediction and broadcast `playerPos` (including `posX`, `posY`, `posZ`, velocity, facing, and animation state) at ~30Hz. Incoming states for remote players, animals, NPCs, enemies, and fast-moving birds are fed into `SnapshotInterpolation` (25 FPS tick, 100ms buffer) so movement glides smoothly despite network jitter.
+   - **Entity & Environment Simulation:** Only the Host runs the authoritative simulation for NPC 24-hour schedules (villagers walking to cottage beds to sleep at night, guards patrolling and fighting enemies), animal flocking, night/storm monster spawning, daylight burning, and weather transitions, broadcasting state at ~15Hz via `syncEntities`.
+   - **Simultaneous Block Placement Resolution:** Players place blocks optimistically for instant feedback. If a Guest and Host place different blocks at the exact same `(x, y, z)` cell before seeing each other's action, the Host's state wins and the Host broadcasts an `authoritative` `placeBlock` (or `removeBlock` rollback) so every peer converges to the exact same block.
+   - **Combat Sync:** Guests send `attackAt` intents over the `playerAction` channel; the Host validates and applies damage, knockback, guard aggro, and death states, then syncs the updated HP and hurt flashes back to all peers.
