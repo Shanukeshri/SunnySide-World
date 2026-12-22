@@ -129,6 +129,8 @@ async function bootstrapV2(): Promise<void> {
             entities.resetForWorld(world);
             if (netClient?.isHost) {
               entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
+            } else {
+              netClient?.sendAction({ type: 'requestWorldSync' }, snap.hostSessionId);
             }
             cam.x = entities.player.x * TILE_SIZE;
             cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
@@ -227,6 +229,22 @@ async function bootstrapV2(): Promise<void> {
                 });
               }
             }
+          } else if (action.type === 'requestWorldSync' && netClient?.isHost) {
+            const edits = world.blockMap.getPlayerEdits();
+            netClient.sendAction(
+              {
+                type: 'worldSync',
+                edits,
+                gameMinutes,
+                weather,
+              },
+              action.sessionId
+            );
+            netClient.sendEntitiesSync({
+              ...entities.exportEntitiesSync(),
+              gameMinutes,
+              weather,
+            });
           } else if (action.type === 'attackAt' && netClient?.isHost) {
             entities.damageNearbyEnemies(action.wx, action.wy, action.dmg ?? 18, action.ax, action.ay, action.sessionId, true);
           } else if (action.type === 'playerAnim' && action.anim) {
@@ -245,6 +263,11 @@ async function bootstrapV2(): Promise<void> {
             },
             peerId
           );
+          netClient.sendEntitiesSync({
+            ...entities.exportEntitiesSync(),
+            gameMinutes,
+            weather,
+          });
         },
         onSyncEntities: (data) => {
           if (netClient?.isHost) return;

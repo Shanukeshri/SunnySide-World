@@ -14,6 +14,36 @@ const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const POS_SEND_INTERVAL_MS = 33;
 const JOIN_WORLD_TIMEOUT_MS = 25000;
 
+const NOSTR_RELAY_URLS = [
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+  "wss://relay.nostr.band",
+  "wss://nostr.mom",
+  "wss://offchain.pub",
+];
+
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:global.stun.twilio.com:3478" },
+  {
+    urls: "turn:openrelay.metered.ca:80",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443?transport=tcp",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+];
+
 export type SnapshotPlayer = {
   sessionId: string;
   name: string;
@@ -386,6 +416,8 @@ export class NetworkClient {
         {
           appId: TRYSTERO_APP_ID,
           identity: "none",
+          relayConfig: { urls: NOSTR_RELAY_URLS },
+          rtcConfig: { iceServers: ICE_SERVERS },
         },
         this.roomCode,
       );
@@ -448,6 +480,8 @@ export class NetworkClient {
         {
           appId: TRYSTERO_APP_ID,
           identity: "none",
+          relayConfig: { urls: NOSTR_RELAY_URLS },
+          rtcConfig: { iceServers: ICE_SERVERS },
         },
         cleanCode,
       );
