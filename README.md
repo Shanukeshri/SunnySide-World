@@ -45,18 +45,19 @@ SunnySide World runs **100% client-side in the browser** — from procedural wor
 - **NAT Traversal:** Public **STUN** servers (Google, Cloudflare, Twilio) paired with **TURN** relay servers (OpenRelay over UDP/TCP ports 80 and 443) so players behind different networks, mobile hotspots, or symmetric NATs can still establish peer connections.
 - **Motion Smoothing:** **`@geckos.io/snapshot-interpolation`** for jitter-free entity and remote-player interpolation.
 
-### 🏗️ How the Systems Interact
+### 🏗️ General Architecture
 
-```mermaid
-flowchart LR
-  Host["Host Browser (Authoritative Sim)"] <-->|"Nostr WSS Relays (SDP / ICE Signaling)"| Guest["Guest Browser (Interpolated Client)"]
-  Host <-->|"WebRTC DataChannels (STUN / TURN)"| Guest
-  Host -->|"worldMeta + profile (SharedState)"| Guest
-  Host -->|"~15Hz syncEntities (NPCs, Animals, Enemies, Birds, Time, Weather)"| Guest
-  Host <-->|"~30Hz playerPos (X, Y, Z, Velocity, Facing, Anim)"| Guest
-  Guest -->|"playerAction (placeBlock, removeBlock, attackAt, requestWorldSync)"| Host
-  Host -->|"Authoritative Block Resolution + worldSync"| Guest
-```
+At a high level, SunnySide World is structured around a decoupled, browser-native **Game Loop** that coordinates five core subsystems:
+
+- **Input & HUD Layer:** Captures keyboard, mouse, and hotbar/build-palette interactions, throttles tool swings, and updates survival gauges (health, stamina, hunger), the day/night clock, and the live minimap.
+- **World & Block State:** Maintains loaded 16×16 terrain chunks, elevation heightmaps, hydrology, and a 3D column map of placed blocks and player edits.
+- **Entity & AI Simulation:** Drives player physics (movement, jumping, Z-level gravity, collision), 24-hour villager schedules, animal flocking, combat, and night/storm enemy spawning.
+- **2.5D Renderer & Audio:** Draws the Y-sorted world, composited sprites, offscreen night lighting, and weather effects on an HTML5 Canvas while triggering procedural/sampled sound effects.
+- **Multiplayer Transport & Sync:** Bridges local actions and remote peers over WebRTC, synchronizing player movement, block edits, entities, time, and weather without a central game server.
+
+In single-player mode, the browser runs the entire loop locally. In multiplayer mode, the **Host** browser runs the authoritative world/AI simulation and broadcasts state updates, while **Guest** browsers run local movement prediction, render interpolated remote entities, and send gameplay intents (like block placements and attacks) to the Host.
+
+### 🔄 How the Systems Interact
 
 1. **Deterministic Seeded World & Voxel Column Engine**
    - When a Host starts a room, a random 8-digit world seed is generated and published to a synchronized `worldMeta` shared state.
