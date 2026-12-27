@@ -234,34 +234,166 @@ async function bootstrapV2(): Promise<void> {
     }
   }
 
-  // --- Mobile Touch Controls (toggled by btn-toggle-mobile-controls) ---
+  // --- Mobile Phone Touch Controls (auto-shown ONLY on mobile phones; toggleable via btn-toggle-mobile-controls) ---
+  function isMobilePhone(): boolean {
+    if (typeof window === 'undefined') return false;
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const smallSide = Math.min(window.screen.width || window.innerWidth, window.screen.height || window.innerHeight);
+    const mobileUA = /Android|iPhone|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+    return (coarse && smallSide <= 900) || mobileUA;
+  }
+
+  let joyX = 0;
+  let joyY = 0;
+  let joyPointerId: number | null = null;
+  let mobileShift = false;
+  let isTouchActionDown = false;
+  let touchAimPointerId: number | null = null;
+  const activeCanvasTouches = new Map<number, { x: number; y: number }>();
+  let pinchStartDist: number | null = null;
+  let pinchStartZoom = 1;
+
+  function resetMobileInputState(): void {
+    joyX = 0;
+    joyY = 0;
+    joyPointerId = null;
+    isTouchActionDown = false;
+    touchAimPointerId = null;
+    activeCanvasTouches.clear();
+    pinchStartDist = null;
+    entities.playerEntity.isGuarding = false;
+    const knob = document.getElementById('mob-joystick-knob');
+    if (knob) {
+      knob.classList.remove('dragging');
+      knob.style.transform = 'translate3d(0, 0, 0)';
+    }
+  }
+
   const mobileWrap = document.createElement('div');
   mobileWrap.id = 'v2-mobile-controls';
   mobileWrap.className = 'hidden';
-  mobileWrap.style.cssText = 'position:fixed;bottom:108px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:45;';
   mobileWrap.innerHTML = `
-    <div style="display:grid;grid-template-columns:repeat(3,44px);gap:4px;pointer-events:auto;">
-      <div></div><button data-mv="w" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">▲</button><div></div>
-      <button data-mv="a" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">◀</button>
-      <button data-mv="s" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">▼</button>
-      <button data-mv="d" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">▶</button>
+    <div id="mob-joystick-base" class="mob-joystick-base" aria-label="Movement Joystick">
+      <div class="mob-joystick-ring-ticks">
+        <span class="mob-tick-n">▲</span>
+        <span class="mob-tick-s">▼</span>
+        <span class="mob-tick-w">◀</span>
+        <span class="mob-tick-e">▶</span>
+      </div>
+      <div id="mob-joystick-knob" class="mob-joystick-knob"></div>
     </div>
-    <div style="display:flex;gap:8px;pointer-events:auto;">
-      <button id="mob-btn-e" style="width:52px;height:52px;border-radius:26px;background:rgba(180,83,9,0.85);color:#fff;border:2px solid #fde68a;font-weight:700;">E</button>
-      <button id="mob-btn-jump" style="width:52px;height:52px;border-radius:26px;background:rgba(37,99,235,0.85);color:#fff;border:2px solid #93c5fd;font-weight:700;">JMP</button>
+    <div class="mob-actions-cluster">
+      <div class="mob-actions-row">
+        <button id="mob-btn-shift" class="mob-btn mob-btn-sm" type="button" title="Toggle Shift (Dig/Remove)">SHIFT</button>
+        <button id="mob-btn-roll" class="mob-btn mob-btn-sm" type="button" title="Dodge Roll">ROLL</button>
+        <button id="mob-btn-guard" class="mob-btn mob-btn-sm" type="button" title="Hold to Guard">GRD</button>
+      </div>
+      <div class="mob-actions-row">
+        <button id="mob-btn-e" class="mob-btn mob-btn-interact" type="button" title="Interact">E</button>
+        <button id="mob-btn-jump" class="mob-btn mob-btn-jump" type="button" title="Jump">JMP</button>
+        <button id="mob-btn-act" class="mob-btn mob-btn-primary" type="button" title="Use Active Tool">ACT</button>
+      </div>
     </div>
   `;
   document.body.appendChild(mobileWrap);
-  mobileWrap.querySelectorAll<HTMLButtonElement>('[data-mv]').forEach((btn) => {
-    const key = btn.dataset.mv!;
-    const down = (ev: Event) => { ev.preventDefault(); keys.add(key); };
-    const up = (ev: Event) => { ev.preventDefault(); keys.delete(key); };
-    btn.addEventListener('pointerdown', down);
-    btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointerleave', up);
+
+  const joyBase = document.getElementById('mob-joystick-base');
+  const joyKnob = document.getElementById('mob-joystick-knob');
+  if (joyBase && joyKnob) {
+    const updateJoy = (clientX: number, clientY: number) => {
+      const rect = joyBase.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.36;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(dist, maxR);
+      const nx = dist > 0.001 ? (dx / dist) * (clamped / maxR) : 0;
+      const ny = dist > 0.001 ? (dy / dist) * (clamped / maxR) : 0;
+      const deadzone = 0.14;
+      joyX = Math.abs(nx) < deadzone ? 0 : nx;
+      joyY = Math.abs(ny) < deadzone ? 0 : ny;
+      joyKnob.style.transform = `translate3d(${(nx * maxR).toFixed(1)}px, ${(ny * maxR).toFixed(1)}px, 0)`;
+    };
+    const releaseJoy = (ev?: PointerEvent) => {
+      if (ev && joyPointerId !== null && ev.pointerId !== joyPointerId) return;
+      joyPointerId = null;
+      joyX = 0;
+      joyY = 0;
+      joyKnob.classList.remove('dragging');
+      joyKnob.style.transform = 'translate3d(0, 0, 0)';
+    };
+    joyBase.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      joyPointerId = ev.pointerId;
+      joyBase.setPointerCapture?.(ev.pointerId);
+      joyKnob.classList.add('dragging');
+      updateJoy(ev.clientX, ev.clientY);
+    });
+    joyBase.addEventListener('pointermove', (ev) => {
+      if (joyPointerId !== ev.pointerId) return;
+      ev.preventDefault();
+      updateJoy(ev.clientX, ev.clientY);
+    });
+    joyBase.addEventListener('pointerup', releaseJoy);
+    joyBase.addEventListener('pointercancel', releaseJoy);
+  }
+
+  const mobShiftBtn = document.getElementById('mob-btn-shift');
+  mobShiftBtn?.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    mobileShift = !mobileShift;
+    mobShiftBtn.classList.toggle('active', mobileShift);
+    showToast(mobileShift ? 'Shift mode ON (Dig/Remove)' : 'Shift mode OFF');
   });
-  document.getElementById('mob-btn-e')?.addEventListener('click', () => handleInteract());
-  document.getElementById('mob-btn-jump')?.addEventListener('click', () => entities.playerEntity.jump());
+  document.getElementById('mob-btn-roll')?.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (entities.triggerRoll()) {
+      netClient?.sendAction({ type: 'playerAnim', anim: 'ROLL', x: entities.player.x, y: entities.player.y });
+    }
+  });
+  const mobGuardBtn = document.getElementById('mob-btn-guard');
+  if (mobGuardBtn) {
+    const startGuard = (ev: Event) => { ev.preventDefault(); entities.playerEntity.isGuarding = true; mobGuardBtn.classList.add('active'); };
+    const endGuard = (ev: Event) => { ev.preventDefault(); entities.playerEntity.isGuarding = false; mobGuardBtn.classList.remove('active'); };
+    mobGuardBtn.addEventListener('pointerdown', startGuard);
+    mobGuardBtn.addEventListener('pointerup', endGuard);
+    mobGuardBtn.addEventListener('pointercancel', endGuard);
+    mobGuardBtn.addEventListener('pointerleave', endGuard);
+  }
+  document.getElementById('mob-btn-e')?.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    handleInteract();
+  });
+  document.getElementById('mob-btn-jump')?.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (entities.playerEntity.jump()) {
+      audio.playJump();
+      netClient?.sendAction({ type: 'playerAnim', anim: 'JUMP', x: entities.player.x, y: entities.player.y });
+    }
+  });
+  const mobActBtn = document.getElementById('mob-btn-act');
+  if (mobActBtn) {
+    const actDown = (ev: Event) => {
+      ev.preventDefault();
+      // If user hasn't tapped a tile recently, target the tile slightly ahead of the player
+      if (!hover) {
+        updateHoverFromScreen(window.innerWidth / 2, window.innerHeight / 2);
+      }
+      isTouchActionDown = true;
+      executeActiveTool(mobileShift || keys.has('shift'));
+    };
+    const actUp = (ev: Event) => {
+      ev.preventDefault();
+      isTouchActionDown = false;
+    };
+    mobActBtn.addEventListener('pointerdown', actDown);
+    mobActBtn.addEventListener('pointerup', actUp);
+    mobActBtn.addEventListener('pointercancel', actUp);
+    mobActBtn.addEventListener('pointerleave', actUp);
+  }
 
   // --- Inject Extra Pause Controls (Unstuck, Creative/Survival Mode, Volume Sliders) ---
   const pauseBody = document.querySelector('.pause-body');
@@ -1012,8 +1144,10 @@ async function bootstrapV2(): Promise<void> {
   // --- Wire ALL Toolbar & Modal Listeners ---
   function togglePause(force?: boolean): void {
     isPaused = force !== undefined ? force : !isPaused;
+    if (isPaused) resetMobileInputState();
     pauseModal?.classList.toggle('hidden', !isPaused);
   }
+  window.addEventListener('blur', resetMobileInputState);
 
   document.getElementById('btn-open-inventory')?.addEventListener('click', () => {
     invModal?.classList.toggle('hidden');
@@ -1119,7 +1253,7 @@ async function bootstrapV2(): Promise<void> {
 
     const nearBoat = entities.findNearestCoracle(entities.player.x, entities.player.y, 2.8);
     if (nearBoat && !nearBoat.occupiedBy) {
-      if (keys.has('ShiftLeft') || keys.has('ShiftRight')) {
+      if (keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileShift) {
         entities.removeCoracle(nearBoat.id);
         inventory.addItem('coracle', 1);
         audio.playPickup();
@@ -1533,6 +1667,97 @@ async function bootstrapV2(): Promise<void> {
     { passive: false }
   );
 
+  // --- Screen Touch as Mouse (1-finger aim + tap/hold action, 2-finger pinch zoom) ---
+  function updateHoverFromScreen(screenX: number, screenY: number): void {
+    mouseX = screenX;
+    mouseY = screenY;
+    const { tileX, tileY } = renderer.screenToWorldTile(screenX, screenY, cam, world);
+    const topZ = world.blockMap.getColumnTopZ(tileX, tileY);
+    const cell = world.getTerrainCell(tileX, tileY);
+    const waterLevel = cell?.waterLevel ?? 0;
+    const isWaterDeck =
+      waterLevel > 0 &&
+      topZ < waterLevel &&
+      (selectedBlock === 'bridge' || selectedBlock === 'pier');
+    const targetZ = isWaterDeck ? waterLevel : Math.max(0, topZ + 1);
+    const check = world.blockMap.canPlaceBlock(selectedBlock, tileX, tileY, targetZ, { waterLevel });
+    const standingHere =
+      Math.floor(entities.player.x) === tileX &&
+      Math.floor(entities.player.y) === tileY;
+    const blocksSelf = standingHere && !BLOCK_DEFS[selectedBlock].walkableTop;
+    hover = {
+      tileX,
+      tileY,
+      targetZ,
+      canPlace: check.ok && !blocksSelf,
+      reason: blocksSelf ? 'Move off tile to build wall' : check.reason,
+      isWaterDeck,
+    };
+  }
+
+  canvas.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!gameStarted || isPaused) return;
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        activeCanvasTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+      }
+      if (activeCanvasTouches.size === 1) {
+        const t = e.changedTouches[0];
+        touchAimPointerId = t.identifier;
+        updateHoverFromScreen(t.clientX, t.clientY);
+        isTouchActionDown = true;
+        executeActiveTool(mobileShift || keys.has('shift'));
+      } else if (activeCanvasTouches.size >= 2) {
+        // Two-finger pinch cancels active tool hold
+        isTouchActionDown = false;
+        const pts = Array.from(activeCanvasTouches.values());
+        pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        pinchStartZoom = cam.zoom;
+      }
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!gameStarted || isPaused) return;
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        activeCanvasTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+      }
+      if (activeCanvasTouches.size === 1 && touchAimPointerId !== null) {
+        const pt = activeCanvasTouches.get(touchAimPointerId);
+        if (pt) updateHoverFromScreen(pt.x, pt.y);
+      } else if (activeCanvasTouches.size >= 2 && pinchStartDist && pinchStartDist > 10) {
+        const pts = Array.from(activeCanvasTouches.values());
+        const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        cam.zoom = Math.max(0.45, Math.min(2.6, pinchStartZoom * (d / pinchStartDist)));
+      }
+    },
+    { passive: false }
+  );
+
+  const onCanvasTouchEnd = (e: TouchEvent) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      activeCanvasTouches.delete(t.identifier);
+      if (t.identifier === touchAimPointerId) {
+        touchAimPointerId = null;
+        isTouchActionDown = false;
+      }
+    }
+    if (activeCanvasTouches.size < 2) {
+      pinchStartDist = null;
+    }
+  };
+  canvas.addEventListener('touchend', onCanvasTouchEnd, { passive: true });
+  canvas.addEventListener('touchcancel', onCanvasTouchEnd, { passive: true });
+
   // --- Main Menu Integration ---
   function enterGameView(): void {
     document.querySelectorAll('.view-panel').forEach((el) => el.classList.remove('active'));
@@ -1544,6 +1769,12 @@ async function bootstrapV2(): Promise<void> {
     cam.x = entities.player.x * TILE_SIZE;
     cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
     gameStarted = true;
+    // Automatically show mobile controls ONLY on mobile phones
+    if (isMobilePhone()) {
+      mobileWrap.classList.remove('hidden');
+    } else {
+      mobileWrap.classList.add('hidden');
+    }
     renderHotbar();
     renderBuildPalette();
     renderObjectives();
@@ -1603,9 +1834,9 @@ async function bootstrapV2(): Promise<void> {
       if (toolCooldown > 0) toolCooldown = Math.max(0, toolCooldown - dt);
       if (interactCooldown > 0) interactCooldown = Math.max(0, interactCooldown - dt);
 
-      // Smooth hold-to-use repeat for continuous chopping/mining/building
-      if (isMouseDown && TOOL_DEFS[entities.activeTool].canHoldRepeat && toolCooldown <= 0) {
-        executeActiveTool(keys.has('shift'));
+      // Smooth hold-to-use repeat for continuous chopping/mining/building (mouse or touch)
+      if ((isMouseDown || isTouchActionDown) && TOOL_DEFS[entities.activeTool].canHoldRepeat && toolCooldown <= 0) {
+        executeActiveTool(mobileShift || keys.has('shift'));
       }
 
       gameMinutes = (gameMinutes + dt * 3) % (24 * 60);
@@ -1683,16 +1914,16 @@ async function bootstrapV2(): Promise<void> {
         renderMinimap();
       }
 
-      // Player movement
-      let inX = 0;
-      let inY = 0;
+      // Player movement (keyboard + analog mobile joystick)
+      let inX = joyX;
+      let inY = joyY;
       if (keys.has('w') || keys.has('arrowup')) inY -= 1;
       if (keys.has('s') || keys.has('arrowdown')) inY += 1;
       if (keys.has('a') || keys.has('arrowleft')) inX -= 1;
       if (keys.has('d') || keys.has('arrowright')) inX += 1;
 
       if (followPlayer && !isDragging) {
-        entities.updatePlayer(dt, inX, inY, keys.has('shift'), world);
+        entities.updatePlayer(dt, inX, inY, mobileShift || keys.has('shift'), world);
         const targetCamX = entities.player.x * TILE_SIZE;
         const targetCamY = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
         cam.x += (targetCamX - cam.x) * Math.min(1, dt * 10);
@@ -1736,28 +1967,7 @@ async function bootstrapV2(): Promise<void> {
         });
       }
 
-      const { tileX, tileY } = renderer.screenToWorldTile(mouseX, mouseY, cam, world);
-      const topZ = world.blockMap.getColumnTopZ(tileX, tileY);
-      const cell = world.getTerrainCell(tileX, tileY);
-      const waterLevel = cell?.waterLevel ?? 0;
-      const isWaterDeck =
-        waterLevel > 0 &&
-        topZ < waterLevel &&
-        (selectedBlock === 'bridge' || selectedBlock === 'pier');
-      const targetZ = isWaterDeck ? waterLevel : Math.max(0, topZ + 1);
-      const check = world.blockMap.canPlaceBlock(selectedBlock, tileX, tileY, targetZ, { waterLevel });
-      const standingHere =
-        Math.floor(entities.player.x) === tileX &&
-        Math.floor(entities.player.y) === tileY;
-      const blocksSelf = standingHere && !BLOCK_DEFS[selectedBlock].walkableTop;
-      hover = {
-        tileX,
-        tileY,
-        targetZ,
-        canPlace: check.ok && !blocksSelf,
-        reason: blocksSelf ? 'Move off tile to build wall' : check.reason,
-        isWaterDeck,
-      };
+      updateHoverFromScreen(mouseX, mouseY);
 
       renderer.render(
         world,

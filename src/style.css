@@ -2844,3 +2844,219 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
 }
 
 
+
+
+/* ═══════════════════════════════════════════════ */
+/* Mobile-Only Touch Controls (Joystick + Actions) */
+/* ═══════════════════════════════════════════════ */
+#v2-mobile-controls {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(92px, calc(env(safe-area-inset-bottom) + 74px));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+  z-index: 45;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+#v2-mobile-controls.hidden {
+  display: none !important;
+}
+
+.mob-joystick-base {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.36) 0%, rgba(15, 23, 42, 0.62) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.38);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 0 18px rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mob-joystick-ring-ticks {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  pointer-events: none;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mob-joystick-ring-ticks span {
+  position: absolute;
+}
+
+.mob-tick-n { top: 0; left: 50%; transform: translateX(-50%); }
+.mob-tick-s { bottom: 0; left: 50%; transform: translateX(-50%); }
+.mob-tick-w { left: 2px; top: 50%; transform: translateY(-50%); }
+.mob-tick-e { right: 2px; top: 50%; transform: translateY(-50%); }
+
+.mob-joystick-knob {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.92), rgba(203, 213, 225, 0.72));
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  transition: transform 0.08s ease-out;
+  will-change: transform;
+}
+
+.mob-joystick-knob.dragging {
+  transition: none;
+  background: radial-gradient(circle at 35% 30%, #fef08a, #f59e0b);
+  border-color: #fffbeb;
+}
+
+.mob-actions-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mob-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mob-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: #fff;
+  font: 700 12px/1 'Outfit', sans-serif;
+  letter-spacing: 0.03em;
+  border: 2px solid rgba(255, 255, 255, 0.48);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s ease, filter 0.08s ease;
+}
+
+.mob-btn:active,
+.mob-btn.active {
+  transform: scale(0.92);
+  filter: brightness(1.18);
+}
+
+.mob-btn-primary {
+  width: 62px;
+  height: 62px;
+  background: rgba(22, 163, 74, 0.88);
+  border-color: #86efac;
+  font-size: 13px;
+}
+
+.mob-btn-interact {
+  width: 52px;
+  height: 52px;
+  background: rgba(180, 83, 9, 0.88);
+  border-color: #fde68a;
+  font-size: 15px;
+}
+
+.mob-btn-jump {
+  width: 52px;
+  height: 52px;
+  background: rgba(37, 99, 235, 0.88);
+  border-color: #93c5fd;
+  font-size: 11px;
+}
+
+.mob-btn-sm {
+  height: 36px;
+  padding: 0 12px;
+  background: rgba(15, 23, 42, 0.74);
+  border-color: rgba(255, 255, 255, 0.35);
+  font-size: 10px;
+}
+
+.mob-btn-sm.active {
+  background: rgba(234, 88, 12, 0.9);
+  border-color: #fed7aa;
+}
+
+/* Lock scroll/zoom gestures on mobile phones only */
+@media (pointer: coarse) and (max-width: 960px) {
+  html,
+  body,
+  #game-canvas {
+    touch-action: none;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .hotbar-slot {
+    width: 34px;
+    height: 34px;
+  }
+
+  .minimap-rect-card {
+    transform: scale(0.75);
+    transform-origin: top right;
+  }
+
+  .hud-icon-toolbar {
+    gap: 4px;
+  }
+
+  .hud-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .hud-key-badge {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 520px) {
+  #v2-mobile-controls {
+    bottom: max(58px, calc(env(safe-area-inset-bottom) + 48px));
+  }
+
+  .mob-joystick-base {
+    width: 104px;
+    height: 104px;
+  }
+
+  .mob-joystick-knob {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mob-btn-primary {
+    width: 54px;
+    height: 54px;
+  }
+
+  .mob-btn-interact,
+  .mob-btn-jump {
+    width: 46px;
+    height: 46px;
+  }
+}
