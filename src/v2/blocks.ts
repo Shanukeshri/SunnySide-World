@@ -377,7 +377,7 @@ export const BLOCK_DEFS: Record<BlockType, BlockDef> = {
   },
   cliff_ladder: {
     type: 'cliff_ladder',
-    name: 'Cliff Ladder',
+    name: 'Mine Ladder',
     solid: false,
     supportsAbove: true,
     walkableTop: true,
@@ -723,6 +723,7 @@ export const PLAYER_HOTBAR_BLOCKS: BlockType[] = [
   'snow',
   'cobble_road',
   'bridge',
+  'cliff_ladder',
   'wood_floor',
   'wood_wall',
   'stone_wall',

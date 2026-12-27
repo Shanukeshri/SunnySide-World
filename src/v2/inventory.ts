@@ -86,6 +86,8 @@ export class InventoryManager {
     this.addItem('seeds_carrot', 2);
     this.addItem('bread', 2);
     this.addItem('torch', 4);
+    this.addItem('cliff_ladder', 6);
+    this.addItem('coracle', 1);
     this.addItem('coin', 15);
   }
 

@@ -901,7 +901,7 @@ async function bootstrapV2(): Promise<void> {
     houses: ['wood_floor', 'stone_wall', 'wood_wall', 'plaster_wall', 'brick_wall', 'window_wall', 'door_closed', 'roof_tile', 'carpet'],
     farms: ['grass', 'dirt', 'sand', 'bridge', 'fence', 'fence_gate_closed'],
     stations: ['bed', 'table', 'chair', 'bookshelf', 'chest', 'workbench', 'furnace', 'campfire', 'torch', 'anvil', 'signpost', 'potted_plant', 'lantern'],
-    blocks: ['grass', 'dirt', 'stone', 'sand', 'snow', 'cobble_road', 'bridge'],
+    blocks: ['grass', 'dirt', 'stone', 'sand', 'snow', 'cobble_road', 'bridge', 'cliff_ladder'],
   };
 
   const buildTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#build-category-tabs .build-tab-btn'));
@@ -1086,9 +1086,36 @@ async function bootstrapV2(): Promise<void> {
   document.getElementById('btn-menu-settings')?.addEventListener('click', () => togglePause(true));
 
   // --- Interact Handler ([E] key) ---
+  let shownShaftTip = false;
   function handleInteract(): void {
     if (interactCooldown > 0 || entities.isDead) return;
     interactCooldown = 0.25;
+
+    // 0. Coracle boat disembark / board / pickup
+    if (entities.player.inBoat) {
+      if (entities.disembarkCoracle(world)) {
+        audio.playSplash();
+        showToast('Disembarked! Coracle moored in water.');
+      } else {
+        showToast('Sail closer to shore to disembark!');
+      }
+      return;
+    }
+
+    const nearBoat = entities.findNearestCoracle(entities.player.x, entities.player.y, 2.8);
+    if (nearBoat && !nearBoat.occupiedBy) {
+      if (keys.has('ShiftLeft') || keys.has('ShiftRight')) {
+        entities.removeCoracle(nearBoat.id);
+        inventory.addItem('coracle', 1);
+        audio.playPickup();
+        showToast('Picked up Coracle Boat.');
+      } else {
+        entities.boardCoracle(nearBoat, world);
+        audio.playSplash();
+        showToast('Sailing! WASD to sail, Fishing Rod to fish, E near shore to exit.');
+      }
+      return;
+    }
 
     // 1. Check nearby hovered/facing interactive block (doors, gates, chests, beds, signs, stations)
     const tx = hover?.tileX ?? Math.floor(entities.player.x);
@@ -1159,6 +1186,19 @@ async function bootstrapV2(): Promise<void> {
       }
     }
 
+    // Launch a new Coracle Boat if near water and carrying one
+    if (inventory.countItem('coracle') > 0) {
+      const waterTarget = entities.findNearestWaterTile(entities.player.x, entities.player.y, world, 2);
+      if (waterTarget) {
+        inventory.removeItem('coracle', 1);
+        const boat = entities.spawnCoracle(waterTarget.tx + 0.5, waterTarget.ty + 0.5, waterTarget.waterLevel);
+        entities.boardCoracle(boat, world);
+        audio.playSplash();
+        showToast('Launched Coracle Boat! Sail rivers & oceans, fish, or press E at shore.');
+        return;
+      }
+    }
+
     // 2. Otherwise pet animal / talk to NPC
     entities.triggerAction('DOING');
     audio.playHeartChime();
@@ -1209,17 +1249,29 @@ async function bootstrapV2(): Promise<void> {
       }
       const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
       const topBlock = topZ >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, topZ) : undefined;
-      if (topBlock && world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
+      if (topBlock && topZ <= 0) {
+        showToast('Hit bedrock!');
+      } else if (topBlock && world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
         audio.playBlockBreak();
         const dropId =
           topBlock.type === 'ore_coal' ? 'coal'
           : topBlock.type === 'ore_iron' ? 'iron_ore'
           : topBlock.type === 'ore_gold' ? 'gold_ore'
+          : topBlock.type === 'dirt' || topBlock.type === 'grass' || topBlock.type === 'tilled_soil' || topBlock.type === 'dirt_path' ? 'dirt'
+          : topBlock.type === 'sand' ? 'sand'
           : 'stone';
         inventory.spawnDrop(dropId, 1, worldX, worldY, hover.targetZ);
+        if (dropId === 'stone' && topZ <= 4 && Math.random() < 0.12) {
+          inventory.spawnDrop('coal', 1, worldX, worldY, hover.targetZ);
+        }
+        const cell = world.getTerrainCell(hover.tileX, hover.tileY);
+        if (!shownShaftTip && cell && topZ - 1 < cell.height - 1) {
+          shownShaftTip = true;
+          showToast('Excavating shaft! Place Mine Ladder / Rope (Build → Blocks) to climb out.');
+        }
         const q = inventory.advanceQuest('q_mine_block', 1);
         if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
-        entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.4);
+        entities.spawnVfx('vfx_dust_general', worldX, worldY, Math.max(0, topZ - 1), 8, 0.06, 1.4);
         netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
       }
     } else if (tool === 'sword') {
@@ -1235,7 +1287,22 @@ async function bootstrapV2(): Promise<void> {
       if (c && c.waterLevel === 0) {
         const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
         const topBlock = topZ >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, topZ) : undefined;
-        if (topBlock?.type === 'tilled_soil' && !systems.crops.has(systems.cropKey(hover.tileX, hover.tileY))) {
+        const softDigTypes = new Set<BlockType>(['grass', 'dirt', 'sand', 'mud', 'snow', 'tilled_soil', 'dirt_path', 'magic_grass']);
+        if (isShift && topBlock && softDigTypes.has(topBlock.type)) {
+          if (topZ <= 0) {
+            showToast('Hit bedrock!');
+          } else if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
+            audio.playBlockBreak();
+            const dropId = topBlock.type === 'sand' ? 'sand' : 'dirt';
+            inventory.spawnDrop(dropId, 1, worldX, worldY, Math.max(0, topZ - 1));
+            entities.spawnVfx('vfx_dust_general', worldX, worldY, Math.max(0, topZ - 1), 8, 0.06, 1.3);
+            netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
+            if (!shownShaftTip && topZ - 1 < c.height - 1) {
+              shownShaftTip = true;
+              showToast('Excavating shaft! Place Mine Ladder / Rope (Build → Blocks) to climb out.');
+            }
+          }
+        } else if (topBlock?.type === 'tilled_soil' && !systems.crops.has(systems.cropKey(hover.tileX, hover.tileY))) {
           // Plant first available seed!
           const seedSlot = inventory.bag.find((s) => s && ITEM_DEFS[s.itemId]?.category === 'seed' && ITEM_DEFS[s.itemId]?.cropId);
           if (seedSlot) {
@@ -1245,10 +1312,10 @@ async function bootstrapV2(): Promise<void> {
             showToast(`Planted ${cropId}!`);
           }
         } else {
-          const placed = world.placeBlock('tilled_soil', hover.tileX, hover.tileY, c.height - 1, 'player', { allowOverwrite: true });
+          const placed = world.placeBlock('tilled_soil', hover.tileX, hover.tileY, Math.max(0, topZ), 'player', { allowOverwrite: true });
           if (placed.ok) {
-            entities.spawnVfx('vfx_dust_general', worldX, worldY, c.height, 8, 0.06, 1.2);
-            netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: hover.tileX, ty: hover.tileY, tz: c.height - 1, authoritative: Boolean(netClient.isHost) });
+            entities.spawnVfx('vfx_dust_general', worldX, worldY, Math.max(1, topZ + 1), 8, 0.06, 1.2);
+            netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: hover.tileX, ty: hover.tileY, tz: Math.max(0, topZ), authoritative: Boolean(netClient.isHost) });
           }
         }
       }

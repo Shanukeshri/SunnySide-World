@@ -158,6 +158,8 @@ export type CropType = (typeof CROP_TYPES)[number];
 export const ITEM_DEFS: Record<string, ItemDef> = {
   // Core resources
   wood: { id: 'wood', name: 'Wood', category: 'material', maxStack: 64, icon: '/assets/crops/wood.png', sellPrice: 2 },
+  dirt: { id: 'dirt', name: 'Dirt', category: 'block', maxStack: 64, icon: '/assets/crops/soil_00.png', blockType: 'dirt', sellPrice: 1 },
+  sand: { id: 'sand', name: 'Sand', category: 'block', maxStack: 64, icon: '/assets/crops/soil_00.png', blockType: 'sand', sellPrice: 1 },
   stone: { id: 'stone', name: 'Stone', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 2 },
   coal: { id: 'coal', name: 'Coal', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 4 },
   iron_ore: { id: 'iron_ore', name: 'Iron Ore', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 6 },
@@ -214,6 +216,8 @@ export const ITEM_DEFS: Record<string, ItemDef> = {
   fence: { id: 'fence', name: 'Fence', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'fence' },
   fence_gate_closed: { id: 'fence_gate_closed', name: 'Fence Gate', category: 'block', maxStack: 32, icon: '/assets/crops/wood.png', blockType: 'fence_gate_closed' },
   bridge: { id: 'bridge', name: 'Wood Bridge', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'bridge' },
+  cliff_ladder: { id: 'cliff_ladder', name: 'Mine Ladder / Rope', category: 'block', maxStack: 64, icon: '/assets/ui/arrow_up.png', blockType: 'cliff_ladder', description: 'Place in dug shafts or cliffs to climb straight up & down.' },
+  coracle: { id: 'coracle', name: 'Coracle Boat', category: 'misc', maxStack: 4, icon: '/assets/other/spr_deco_coracle_land.png', description: 'Press E near water to launch & sail between Realm Villages. Fish straight from the boat!', sellPrice: 15 },
   door_closed: { id: 'door_closed', name: 'Door', category: 'block', maxStack: 32, icon: '/assets/crops/wood.png', blockType: 'door_closed' },
   wood_wall: { id: 'wood_wall', name: 'Wood Wall', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'wood_wall' },
   stone_wall: { id: 'stone_wall', name: 'Stone Wall', category: 'block', maxStack: 64, icon: '/assets/crops/rock.png', blockType: 'stone_wall' },
@@ -266,6 +270,8 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: 'r_fence_gate', category: 'building', outputId: 'fence_gate_closed', outputCount: 1, ingredients: [{ itemId: 'wood', count: 3 }] },
   { id: 'r_door', category: 'building', outputId: 'door_closed', outputCount: 1, ingredients: [{ itemId: 'wood', count: 4 }] },
   { id: 'r_bridge', category: 'building', outputId: 'bridge', outputCount: 4, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_mine_ladder', category: 'building', outputId: 'cliff_ladder', outputCount: 4, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_coracle', category: 'survival', outputId: 'coracle', outputCount: 1, ingredients: [{ itemId: 'wood', count: 6 }] },
   { id: 'r_wood_wall', category: 'building', outputId: 'wood_wall', outputCount: 4, ingredients: [{ itemId: 'wood', count: 4 }] },
   { id: 'r_stone_wall', category: 'building', outputId: 'stone_wall', outputCount: 4, ingredients: [{ itemId: 'stone', count: 4 }] },
   { id: 'r_lantern', category: 'building', outputId: 'lantern', outputCount: 1, ingredients: [{ itemId: 'wood', count: 2 }, { itemId: 'iron_ingot', count: 1 }] },

@@ -316,17 +316,15 @@ export class WorldV2 {
       }
     }
 
-    // Check if cliff ladder or bridge exists to connect levels/water
-    const fromBlock = this.blockMap.getBlock(fromX, fromY, Math.max(0, Math.floor(fromZ) - 1));
-    const toBlock = this.blockMap.getBlock(toX, toY, Math.max(0, Math.floor(toZ) - 1));
-    const ladderBlock =
-      this.blockMap.getBlock(fromX, fromY, Math.floor(fromZ)) ||
-      this.blockMap.getBlock(toX, toY, Math.floor(toZ));
+    // Check if cliff ladder / mine ladder / rope or bridge exists to connect levels/water
+    const minCheckZ = Math.max(0, Math.floor(Math.min(fromZ, toZ)) - 1);
+    const maxCheckZ = Math.ceil(Math.max(fromZ, toZ)) + 1;
+    const hasLadder =
+      this.hasLadderInColumn(fromX, fromY, minCheckZ, maxCheckZ) ||
+      this.hasLadderInColumn(toX, toY, minCheckZ, maxCheckZ);
 
     if (
-      fromBlock?.type === 'cliff_ladder' ||
-      toBlock?.type === 'cliff_ladder' ||
-      ladderBlock?.type === 'cliff_ladder' ||
+      hasLadder ||
       fromSurf.surfaceType === 'bridge' ||
       toSurf.surfaceType === 'bridge' ||
       toSurf.surfaceType === 'pier'
@@ -357,6 +355,16 @@ export class WorldV2 {
 
     // Height difference >= 2 or <= -2: Impassable cliff wall
     return { walkable: false, reason: 'cliff_wall', fromZ, toZ, deltaZ };
+  }
+
+  hasLadderInColumn(x: number, y: number, minZ: number, maxZ: number): boolean {
+    const zs = this.blockMap.getColumnZs(x, y);
+    for (const z of zs) {
+      if (z < minZ || z > maxZ) continue;
+      const b = this.blockMap.getBlock(x, y, z);
+      if (b && b.type === 'cliff_ladder') return true;
+    }
+    return false;
   }
 
   getSurfaceAt(x: number, y: number): SurfaceQueryResult {

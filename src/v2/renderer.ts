@@ -440,6 +440,36 @@ export class RendererV2 {
           const topZ = world.blockMap.getColumnTopZ(cx, y);
           if (topZ < 0) continue;
           const b = world.blockMap.getBlock(cx, y, topZ);
+          const cell = world.getTerrainCell(cx, y);
+          // Visual recessed pit / stone shaft shading for excavated columns
+          if (cell && cell.waterLevel === 0 && topZ < cell.height - 1) {
+            const pitX = cx * TILE_SIZE;
+            const pitY = y * TILE_SIZE - (topZ + 1) * HEIGHT_STEP;
+            const depth = cell.height - 1 - topZ;
+            const shade = Math.min(0.45, 0.14 + depth * 0.06);
+            ctx.save();
+            ctx.fillStyle = `rgba(15, 23, 42, ${shade.toFixed(2)})`;
+            ctx.fillRect(pitX, pitY, TILE_SIZE, TILE_SIZE);
+            // Crisp stone shaft rim lines along walls
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.72)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(pitX + 1, pitY + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+            ctx.restore();
+          }
+          if (b?.type === 'cliff_ladder') {
+            const lx = cx * TILE_SIZE;
+            const ly = y * TILE_SIZE - (topZ + 1) * HEIGHT_STEP;
+            ctx.save();
+            // Wooden mine ladder / rope rails & rungs visible from above
+            ctx.fillStyle = '#78350f';
+            ctx.fillRect(lx + 7, ly + 2, 3, TILE_SIZE - 4);
+            ctx.fillRect(lx + TILE_SIZE - 10, ly + 2, 3, TILE_SIZE - 4);
+            ctx.fillStyle = '#d97706';
+            for (let ry = 5; ry < TILE_SIZE - 4; ry += 7) {
+              ctx.fillRect(lx + 8, ly + ry, TILE_SIZE - 16, 3);
+            }
+            ctx.restore();
+          }
           if (b?.type === 'wheat_crop') {
             const cropZ = topZ + 1;
             drawables.push({
@@ -562,6 +592,23 @@ export class RendererV2 {
               });
             }
           }
+          // Moored unoccupied coracle boats on row y
+          for (const boat of entities.coracles) {
+            if (boat.occupiedBy) continue;
+            if (Math.floor(boat.y) === y && boat.x >= minX - 2 && boat.x <= maxX + 2) {
+              drawables.push({
+                baselineY: boat.y,
+                z: boat.z,
+                x: boat.x,
+                id: boat.id,
+                draw: () => {
+                  const sx = Math.round(boat.x * TILE_SIZE);
+                  const sy = Math.round(boat.y * TILE_SIZE - boat.z * HEIGHT_STEP);
+                  this.drawCoracleSprite(sx, sy, boat.facing, timeMs, false);
+                },
+              });
+            }
+          }
           const pe = entities.playerEntity;
           if (Math.floor(pe.position.y) === y) {
             const pz = entities.getVisualZ(pe.id, pe.position.x, pe.position.y, world);
@@ -575,7 +622,13 @@ export class RendererV2 {
               draw: () => {
                 const sx = Math.round(pe.position.x * TILE_SIZE);
                 const groundSy = Math.round(pe.position.y * TILE_SIZE - baseZ * HEIGHT_STEP);
-                pe.anim.fallOffsetPx = Math.max(0, (pz - gz) * HEIGHT_STEP);
+                if (entities.player.inBoat) {
+                  const bob = Math.sin(timeMs * 0.004) * 1.5;
+                  this.drawCoracleSprite(sx, groundSy + bob, entities.player.facing, timeMs, pe.movement.isMoving);
+                  pe.anim.fallOffsetPx = 6 - bob;
+                } else {
+                  pe.anim.fallOffsetPx = Math.max(0, (pz - gz) * HEIGHT_STEP);
+                }
                 entities.lifeformRenderer.renderEntity(ctx, pe, TILE_SIZE, false, sx, groundSy, zScale);
               },
             });
@@ -2298,14 +2351,17 @@ export class RendererV2 {
       return;
     }
 
-    // 2. Cliff Ladder / Wooden Stairs
+    // 2. Cliff Ladder / Mine Ladder / Wooden Stairs (checks entire shaft column too!)
+    const hasLadderSouth =
+      world.hasLadderInColumn(x, y, Math.max(0, Math.min(effCurZ, sZ) - 1), Math.max(effCurZ, sZ) + 1) ||
+      world.hasLadderInColumn(x, y + 1, Math.max(0, Math.min(effCurZ, sZ) - 1), Math.max(effCurZ, sZ) + 1);
     const stairBlock =
       world.blockMap.getBlock(x, y, effCurZ) ||
       world.blockMap.getBlock(x, y + 1, sZ) ||
       world.blockMap.getBlock(x, y, effCurZ - 1);
     if (
-      stairBlock &&
-      (stairBlock.type === "cliff_ladder" || stairBlock.type === "bridge")
+      hasLadderSouth ||
+      (stairBlock && (stairBlock.type === "cliff_ladder" || stairBlock.type === "bridge"))
     ) {
       this.drawCliffStairs(faceX, faceY, faceW, faceH, diffS);
       return;
@@ -2654,6 +2710,46 @@ export class RendererV2 {
   // ----------------------------------------------------
   // PROPS & STRUCTURES (DEPTH-SORTED)
   // ----------------------------------------------------
+  private drawCoracleSprite(
+    sx: number,
+    sy: number,
+    facing: 'LEFT' | 'RIGHT',
+    timeMs: number,
+    hasWake: boolean,
+  ): void {
+    const { ctx } = this;
+    const bob = Math.sin(timeMs * 0.004 + sx * 0.05) * 1.4;
+    // Water ripple / wake ring underneath the coracle
+    ctx.save();
+    const ripplePulse = 1 + Math.sin(timeMs * 0.006) * 0.08;
+    ctx.strokeStyle = hasWake ? 'rgba(224, 242, 254, 0.72)' : 'rgba(186, 230, 253, 0.45)';
+    ctx.lineWidth = hasWake ? 2 : 1.3;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2, 18 * ripplePulse, 9 * ripplePulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const strip = this.assets.getStrip('deco_coracle_water');
+    if (strip && strip.width > 0) {
+      const frame = Math.floor(timeMs / 240) % 4;
+      const fw = Math.floor(strip.width / 4);
+      const fh = strip.height;
+      const drawW = Math.round(fw * 1.45);
+      const drawH = Math.round(fh * 1.45);
+      ctx.translate(sx, sy + bob);
+      if (facing === 'LEFT') ctx.scale(-1, 1);
+      ctx.drawImage(strip, frame * fw, 0, fw, fh, -drawW / 2, -drawH * 0.62, drawW, drawH);
+    } else {
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + bob, 14, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   private drawProp(prop: PropRecord): void {
     const { ctx } = this;
     const px = prop.x * TILE_SIZE;

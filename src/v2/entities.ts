@@ -163,6 +163,15 @@ export interface V2VfxParticle {
   scale: number;
 }
 
+export interface V2Coracle {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  facing: 'LEFT' | 'RIGHT';
+  occupiedBy?: string;
+}
+
 export interface V2Bird {
   id: number;
   x: number;
@@ -249,6 +258,9 @@ export class EntityManagerV2 {
   public npcs: NPC[] = [];
   public enemies: V2Enemy[] = [];
   public birds: V2Bird[] = [];
+  public coracles: V2Coracle[] = [];
+  private nextCoracleId = 1;
+  private boatWakeTimer = 0;
   public vfx: V2VfxParticle[] = [];
   public particles: HeartParticle[] = [];
 
@@ -306,6 +318,8 @@ export class EntityManagerV2 {
     maxStamina: 100,
     isSprinting: false,
     inWater: false,
+    inBoat: false,
+    activeBoatId: null as string | null,
     wood: 12,
     stone: 8,
     food: 5,
@@ -346,6 +360,122 @@ export class EntityManagerV2 {
     const cached = this.visualZ.get(entityId);
     if (cached !== undefined) return cached;
     return this.getGroundZ(x, y, world);
+  }
+
+  public spawnCoracle(x: number, y: number, z: number): V2Coracle {
+    const boat: V2Coracle = {
+      id: `coracle_${this.nextCoracleId++}`,
+      x,
+      y,
+      z,
+      facing: 'RIGHT',
+    };
+    this.coracles.push(boat);
+    return boat;
+  }
+
+  public removeCoracle(id: string): V2Coracle | null {
+    const idx = this.coracles.findIndex((c) => c.id === id);
+    if (idx < 0) return null;
+    const [removed] = this.coracles.splice(idx, 1);
+    return removed;
+  }
+
+  public findNearestCoracle(x: number, y: number, maxDist = 2.6): V2Coracle | null {
+    let best: V2Coracle | null = null;
+    let bestD = maxDist;
+    for (const c of this.coracles) {
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  public findNearestWaterTile(x: number, y: number, world: WorldV2, maxRadius = 2): { tx: number; ty: number; waterLevel: number } | null {
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    let best: { tx: number; ty: number; waterLevel: number } | null = null;
+    let bestD = Infinity;
+    for (let dy = -maxRadius; dy <= maxRadius; dy++) {
+      for (let dx = -maxRadius; dx <= maxRadius; dx++) {
+        const tx = cx + dx;
+        const ty = cy + dy;
+        const cell = world.getTerrainCell(tx, ty);
+        if (!cell) continue;
+        const surf = world.getSurfaceAt(tx, ty);
+        if (surf.hasWater || (cell.waterLevel > 0 && cell.waterType !== 'none')) {
+          const d = Math.hypot(tx + 0.5 - x, ty + 0.5 - y);
+          if (d < bestD) {
+            bestD = d;
+            best = { tx, ty, waterLevel: cell.waterLevel || 2 };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  public findNearestDryShoreTile(x: number, y: number, world: WorldV2, maxRadius = 3): { tx: number; ty: number } | null {
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    let best: { tx: number; ty: number } | null = null;
+    let bestD = Infinity;
+    for (let dy = -maxRadius; dy <= maxRadius; dy++) {
+      for (let dx = -maxRadius; dx <= maxRadius; dx++) {
+        const tx = cx + dx;
+        const ty = cy + dy;
+        const cell = world.getTerrainCell(tx, ty);
+        if (!cell) continue;
+        const surf = world.getSurfaceAt(tx, ty);
+        if (!surf.hasWater && this.detector.isWalkable(tx + 0.5, ty + 0.5)) {
+          const d = Math.hypot(tx + 0.5 - x, ty + 0.5 - y);
+          if (d < bestD) {
+            bestD = d;
+            best = { tx, ty };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  public boardCoracle(boat: V2Coracle, world: WorldV2): void {
+    boat.occupiedBy = this.player.id;
+    this.player.inBoat = true;
+    this.player.activeBoatId = boat.id;
+    this.player.inWater = false;
+    this.playerEntity.position.x = boat.x;
+    this.playerEntity.position.y = boat.y;
+    const cell = world.getTerrainCell(Math.floor(boat.x), Math.floor(boat.y));
+    const wz = cell?.waterLevel || boat.z;
+    this.visualZ.set(this.playerEntity.id, wz);
+    this.verticalVel.set(this.playerEntity.id, 0);
+    this.playerEntity.isJumping = false;
+    this.player.x = boat.x;
+    this.player.y = boat.y;
+    this.player.z = wz;
+  }
+
+  public disembarkCoracle(world: WorldV2): boolean {
+    if (!this.player.inBoat) return false;
+    const shore = this.findNearestDryShoreTile(this.playerEntity.position.x, this.playerEntity.position.y, world, 3);
+    if (!shore) return false;
+    const boat = this.coracles.find((c) => c.id === this.player.activeBoatId);
+    if (boat) boat.occupiedBy = undefined;
+    this.player.inBoat = false;
+    this.player.activeBoatId = null;
+    this.playerEntity.position.x = shore.tx + 0.5;
+    this.playerEntity.position.y = shore.ty + 0.5;
+    const gz = this.getGroundZ(this.playerEntity.position.x, this.playerEntity.position.y, world);
+    this.visualZ.set(this.playerEntity.id, gz);
+    this.verticalVel.set(this.playerEntity.id, 0);
+    this.player.x = shore.tx + 0.5;
+    this.player.y = shore.ty + 0.5;
+    this.player.z = gz;
+    return true;
   }
 
   public getEntityZ(entityId: number, x: number, y: number, world: WorldV2, dt = 0): number {
@@ -695,10 +825,10 @@ export class EntityManagerV2 {
     const pe = this.playerEntity;
 
     const curCell = world.getTerrainCell(Math.floor(pe.position.x), Math.floor(pe.position.y));
-    p.inWater = Boolean(curCell && curCell.waterLevel > 0 && curCell.waterType !== 'none');
+    p.inWater = Boolean(curCell && curCell.waterLevel > 0 && curCell.waterType !== 'none') && !p.inBoat;
 
     const len = Math.hypot(inputX, inputY);
-    const canSprint = sprinting && p.stamina > 5 && len > 0.01 && !p.inWater;
+    const canSprint = sprinting && p.stamina > 5 && len > 0.01 && !p.inWater && !p.inBoat;
     p.isSprinting = canSprint;
     if (canSprint) {
       p.stamina = Math.max(0, p.stamina - dt * 16);
@@ -706,7 +836,7 @@ export class EntityManagerV2 {
       p.stamina = Math.min(p.maxStamina, p.stamina + dt * 12);
     }
     // Hunger / stamina coupling: high hunger regenerates HP, 0 hunger slowly starves
-    p.hunger = Math.max(0, p.hunger - dt * (canSprint ? 0.55 : 0.2));
+    p.hunger = Math.max(0, p.hunger - dt * (canSprint ? 0.55 : p.inBoat ? 0.1 : 0.2));
     if (p.hunger >= 75 && pe.health < p.maxHealth && !this.isDead) {
       pe.health = Math.min(p.maxHealth, pe.health + dt * 1.4);
       p.health = pe.health;
@@ -719,20 +849,68 @@ export class EntityManagerV2 {
       }
     }
 
-    const baseSpeed = canSprint ? SPRINT_SPEED : WALK_SPEED;
+    const baseSpeed = p.inBoat ? WALK_SPEED * 1.48 : canSprint ? SPRINT_SPEED : WALK_SPEED;
     pe.movement.speed = p.inWater ? baseSpeed * SWIM_MULTIPLIER : baseSpeed;
     pe.moveInputX = inputX;
     pe.moveInputY = inputY;
 
     const prevX = pe.position.x;
     const prevY = pe.position.y;
-    pe.updatePlayer(dt, this.detector);
+    if (p.inBoat) {
+      // Sailing physics: smooth water-only gliding with shoreline axis-sliding
+      const norm = len > 1 ? len : 1;
+      const dx = (inputX / norm) * pe.movement.speed * dt;
+      const dy = (inputY / norm) * pe.movement.speed * dt;
+      const isWaterPos = (wx: number, wy: number) => {
+        const c = world.getTerrainCell(Math.floor(wx), Math.floor(wy));
+        if (!c) return false;
+        const surf = world.getSurfaceAt(Math.floor(wx), Math.floor(wy));
+        return surf.hasWater || (c.waterLevel > 0 && c.waterType !== 'none');
+      };
+      if (Math.abs(inputX) > 0.05) {
+        p.facing = inputX > 0 ? 'RIGHT' : 'LEFT';
+        pe.anim.flipX = inputX < 0;
+      }
+      const nextX = prevX + dx;
+      const nextY = prevY + dy;
+      if (isWaterPos(nextX, nextY)) {
+        pe.position.x = nextX;
+        pe.position.y = nextY;
+      } else if (isWaterPos(nextX, prevY)) {
+        pe.position.x = nextX;
+      } else if (isWaterPos(prevX, nextY)) {
+        pe.position.y = nextY;
+      }
+      pe.movement.isMoving = Math.hypot(pe.position.x - prevX, pe.position.y - prevY) > 0.0005;
+      const boat = this.coracles.find((c) => c.id === p.activeBoatId);
+      const boatCell = world.getTerrainCell(Math.floor(pe.position.x), Math.floor(pe.position.y));
+      const boatZ = boatCell?.waterLevel || this.getGroundZ(pe.position.x, pe.position.y, world);
+      if (boat) {
+        boat.x = pe.position.x;
+        boat.y = pe.position.y;
+        boat.z = boatZ;
+        boat.facing = p.facing;
+      }
+      this.visualZ.set(pe.id, boatZ);
+      this.verticalVel.set(pe.id, 0);
+      if (pe.movement.isMoving) {
+        this.boatWakeTimer += dt;
+        if (this.boatWakeTimer >= 0.22) {
+          this.boatWakeTimer = 0;
+          this.spawnVfx('vfx_glint_2', prevX, prevY + 0.1, boatZ, 3, 0.09, 1.1);
+        }
+      }
+    } else {
+      pe.updatePlayer(dt, this.detector);
+    }
 
     // Enforce 2.5D cliff-wall traversal check on tile change with axis-sliding and airborne clearance
     const curVisZ = this.visualZ.get(pe.id) ?? this.getGroundZ(prevX, prevY, world);
     const canStepTile = (fromTx: number, fromTy: number, toTx: number, toTy: number): boolean => {
+      if (p.inBoat) return true;
       if (fromTx === toTx && fromTy === toTy) return true;
       const trav = world.canTraverse(fromTx, fromTy, toTx, toTy);
+      if (trav.reason === 'ladder') return true;
       const playerVz = this.verticalVel.get(pe.id) ?? 0;
       const isAirborne = pe.isJumping || curVisZ > trav.fromZ + 0.15;
       const mustJumpToStepUp = trav.reason === 'step_up' && !isAirborne && playerVz <= 0;
@@ -780,8 +958,8 @@ export class EntityManagerV2 {
     const z = this.getEntityZ(pe.id, pe.position.x, pe.position.y, world, dt);
     const groundZ = this.getGroundZ(pe.position.x, pe.position.y, world);
 
-    // Surface-aware footsteps synced with movement
-    if (pe.movement.isMoving && !this.isDead) {
+    // Surface-aware footsteps synced with movement (quiet when sailing!)
+    if (pe.movement.isMoving && !this.isDead && !p.inBoat) {
       const stepInterval = p.isSprinting ? 0.26 : p.inWater ? 0.44 : 0.36;
       this.footstepTimer += dt;
       if (this.footstepTimer >= stepInterval) {
