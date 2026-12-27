@@ -155,74 +155,131 @@ export const CROP_TYPES = [
 
 export type CropType = (typeof CROP_TYPES)[number];
 
+function pxIcon(svgBody: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">${svgBody}</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+const ICON_COAL = pxIcon(
+  '<rect x="4" y="4" width="8" height="8" fill="#27272a"/><rect x="3" y="6" width="10" height="5" fill="#18181b"/><rect x="5" y="3" width="6" height="2" fill="#3f3f46"/><rect x="4" y="5" width="3" height="2" fill="#52525b"/><rect x="8" y="8" width="3" height="2" fill="#09090b"/>'
+);
+const ICON_COIN = pxIcon(
+  '<rect x="4" y="3" width="8" height="10" fill="#ca8a04"/><rect x="3" y="4" width="10" height="8" fill="#eab308"/><rect x="5" y="4" width="6" height="8" fill="#facc15"/><rect x="6" y="5" width="4" height="6" fill="#fef08a"/><rect x="7" y="6" width="2" height="4" fill="#eab308"/>'
+);
+const ICON_TORCH = pxIcon(
+  '<rect x="7" y="7" width="2" height="7" fill="#78350f"/><rect x="6" y="6" width="4" height="2" fill="#451a03"/><rect x="6" y="2" width="4" height="4" fill="#f97316"/><rect x="7" y="1" width="2" height="2" fill="#ef4444"/><rect x="7" y="3" width="2" height="3" fill="#fde047"/>'
+);
+const ICON_LANTERN = pxIcon(
+  '<rect x="6" y="2" width="4" height="1" fill="#44403c"/><rect x="5" y="4" width="6" height="1" fill="#292524"/><rect x="5" y="11" width="6" height="2" fill="#292524"/><rect x="5" y="5" width="1" height="6" fill="#44403c"/><rect x="10" y="5" width="1" height="6" fill="#44403c"/><rect x="6" y="5" width="4" height="6" fill="#fbbf24"/><rect x="7" y="6" width="2" height="4" fill="#fef08a"/>'
+);
+const ICON_CRYSTAL = pxIcon(
+  '<rect x="7" y="2" width="2" height="12" fill="#06b6d4"/><rect x="5" y="5" width="6" height="6" fill="#22d3ee"/><rect x="6" y="4" width="2" height="6" fill="#a5f3fc"/><rect x="4" y="8" width="2" height="3" fill="#0891b2"/><rect x="10" y="7" width="2" height="4" fill="#0891b2"/>'
+);
+const ICON_BREAD = pxIcon(
+  '<rect x="3" y="6" width="10" height="6" fill="#b45309"/><rect x="4" y="5" width="8" height="2" fill="#d97706"/><rect x="4" y="7" width="8" height="4" fill="#f59e0b"/><rect x="5" y="6" width="2" height="2" fill="#fde68a"/><rect x="9" y="6" width="2" height="2" fill="#fde68a"/><rect x="3" y="11" width="10" height="1" fill="#78350f"/>'
+);
+const ICON_IRON_ORE = pxIcon(
+  '<rect x="4" y="4" width="8" height="8" fill="#57534e"/><rect x="3" y="6" width="10" height="5" fill="#44403c"/><rect x="5" y="5" width="2" height="2" fill="#d6d3d1"/><rect x="9" y="7" width="2" height="2" fill="#e7e5e4"/><rect x="6" y="9" width="2" height="1" fill="#a8a29e"/>'
+);
+const ICON_GOLD_ORE = pxIcon(
+  '<rect x="4" y="4" width="8" height="8" fill="#57534e"/><rect x="3" y="6" width="10" height="5" fill="#44403c"/><rect x="5" y="5" width="2" height="2" fill="#facc15"/><rect x="9" y="7" width="2" height="2" fill="#fde047"/><rect x="6" y="9" width="2" height="1" fill="#eab308"/>'
+);
+const ICON_IRON_INGOT = pxIcon(
+  '<rect x="3" y="6" width="10" height="5" fill="#64748b"/><rect x="4" y="5" width="8" height="2" fill="#cbd5e1"/><rect x="4" y="7" width="8" height="3" fill="#94a3b8"/><rect x="5" y="5" width="3" height="1" fill="#f8fafc"/>'
+);
+const ICON_GOLD_INGOT = pxIcon(
+  '<rect x="3" y="6" width="10" height="5" fill="#b45309"/><rect x="4" y="5" width="8" height="2" fill="#fde047"/><rect x="4" y="7" width="8" height="3" fill="#eab308"/><rect x="5" y="5" width="3" height="1" fill="#fef9c3"/>'
+);
+const ICON_BONE = pxIcon(
+  '<rect x="5" y="7" width="6" height="2" fill="#e7e5e4"/><rect x="3" y="6" width="2" height="2" fill="#f5f5f4"/><rect x="4" y="8" width="2" height="2" fill="#d6d3d1"/><rect x="11" y="6" width="2" height="2" fill="#f5f5f4"/><rect x="10" y="8" width="2" height="2" fill="#d6d3d1"/>'
+);
+const ICON_LADDER = pxIcon(
+  '<rect x="4" y="2" width="2" height="12" fill="#92400e"/><rect x="10" y="2" width="2" height="12" fill="#92400e"/><rect x="6" y="4" width="4" height="1" fill="#d97706"/><rect x="6" y="7" width="4" height="1" fill="#d97706"/><rect x="6" y="10" width="4" height="1" fill="#d97706"/>'
+);
+const ICON_RAW_MEAT = pxIcon(
+  '<rect x="4" y="5" width="8" height="6" fill="#dc2626"/><rect x="3" y="6" width="10" height="4" fill="#ef4444"/><rect x="6" y="6" width="3" height="3" fill="#fecaca"/><rect x="7" y="7" width="1" height="1" fill="#ffffff"/>'
+);
+const ICON_COOKED_MEAT = pxIcon(
+  '<rect x="4" y="5" width="8" height="6" fill="#7c2d12"/><rect x="3" y="6" width="10" height="4" fill="#9a3412"/><rect x="5" y="6" width="6" height="2" fill="#c2410c"/><rect x="6" y="7" width="2" height="1" fill="#fdba74"/>'
+);
+const ICON_POTION = pxIcon(
+  '<rect x="6" y="2" width="4" height="2" fill="#a8a29e"/><rect x="7" y="4" width="2" height="2" fill="#e7e5e4"/><rect x="4" y="6" width="8" height="6" fill="#db2777"/><rect x="5" y="5" width="6" height="8" fill="#ec4899"/><rect x="5" y="7" width="2" height="3" fill="#fbcfe8"/>'
+);
+const ICON_FURNACE = pxIcon(
+  '<rect x="3" y="3" width="10" height="10" fill="#57534e"/><rect x="4" y="4" width="8" height="8" fill="#78716c"/><rect x="5" y="8" width="6" height="4" fill="#1c1917"/><rect x="6" y="9" width="4" height="3" fill="#f97316"/><rect x="7" y="10" width="2" height="2" fill="#fde047"/>'
+);
+const ICON_ANVIL = pxIcon(
+  '<rect x="2" y="4" width="12" height="3" fill="#3f3f46"/><rect x="5" y="7" width="6" height="3" fill="#27272a"/><rect x="3" y="10" width="10" height="3" fill="#18181b"/><rect x="3" y="4" width="10" height="1" fill="#71717a"/>'
+);
+
 export const ITEM_DEFS: Record<string, ItemDef> = {
   // Core resources
   wood: { id: 'wood', name: 'Wood', category: 'material', maxStack: 64, icon: '/assets/crops/wood.png', sellPrice: 2 },
   dirt: { id: 'dirt', name: 'Dirt', category: 'block', maxStack: 64, icon: '/assets/crops/soil_00.png', blockType: 'dirt', sellPrice: 1 },
   sand: { id: 'sand', name: 'Sand', category: 'block', maxStack: 64, icon: '/assets/crops/soil_00.png', blockType: 'sand', sellPrice: 1 },
   stone: { id: 'stone', name: 'Stone', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 2 },
-  coal: { id: 'coal', name: 'Coal', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 4 },
-  iron_ore: { id: 'iron_ore', name: 'Iron Ore', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 6 },
-  gold_ore: { id: 'gold_ore', name: 'Gold Ore', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 12 },
-  iron_ingot: { id: 'iron_ingot', name: 'Iron Ingot', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 10 },
-  gold_ingot: { id: 'gold_ingot', name: 'Gold Ingot', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 20 },
-  crystal_shard: { id: 'crystal_shard', name: 'Crystal Shard', category: 'material', maxStack: 64, icon: '/assets/ui/indicator.png', sellPrice: 25 },
+  coal: { id: 'coal', name: 'Coal', category: 'material', maxStack: 64, icon: ICON_COAL, sellPrice: 4 },
+  iron_ore: { id: 'iron_ore', name: 'Iron Ore', category: 'material', maxStack: 64, icon: ICON_IRON_ORE, sellPrice: 6 },
+  gold_ore: { id: 'gold_ore', name: 'Gold Ore', category: 'material', maxStack: 64, icon: ICON_GOLD_ORE, sellPrice: 12 },
+  iron_ingot: { id: 'iron_ingot', name: 'Iron Ingot', category: 'material', maxStack: 64, icon: ICON_IRON_INGOT, sellPrice: 10 },
+  gold_ingot: { id: 'gold_ingot', name: 'Gold Ingot', category: 'material', maxStack: 64, icon: ICON_GOLD_INGOT, sellPrice: 20 },
+  crystal_shard: { id: 'crystal_shard', name: 'Crystal Shard', category: 'material', maxStack: 64, icon: ICON_CRYSTAL, sellPrice: 25 },
   sapling: { id: 'sapling', name: 'Tree Sapling', category: 'seed', maxStack: 32, icon: '/assets/ui/plant.png', sellPrice: 3 },
   wool: { id: 'wool', name: 'Wool', category: 'material', maxStack: 64, icon: '/assets/ui/basket.png', sellPrice: 5 },
   leather: { id: 'leather', name: 'Leather', category: 'material', maxStack: 64, icon: '/assets/ui/basket.png', sellPrice: 5 },
   feather: { id: 'feather', name: 'Feather', category: 'material', maxStack: 64, icon: '/assets/ui/basket.png', sellPrice: 3 },
-  bone: { id: 'bone', name: 'Bone', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 4 },
-  coin: { id: 'coin', name: 'Gold Coin', category: 'misc', maxStack: 999, icon: '/assets/ui/happiness_04.png', sellPrice: 1 },
+  bone: { id: 'bone', name: 'Bone', category: 'material', maxStack: 64, icon: ICON_BONE, sellPrice: 4 },
+  coin: { id: 'coin', name: 'Gold Coin', category: 'misc', maxStack: 999, icon: ICON_COIN, sellPrice: 1 },
 
   // Food & animal products
   egg: { id: 'egg', name: 'Egg', category: 'food', maxStack: 16, icon: '/assets/crops/egg.png', hunger: 12, heal: 4, sellPrice: 4 },
   milk: { id: 'milk', name: 'Milk', category: 'food', maxStack: 16, icon: '/assets/crops/milk.png', hunger: 18, heal: 10, stamina: 25, sellPrice: 6 },
   fish: { id: 'fish', name: 'Fresh Fish', category: 'food', maxStack: 16, icon: '/assets/crops/fish.png', hunger: 20, heal: 8, sellPrice: 8 },
-  raw_meat: { id: 'raw_meat', name: 'Raw Meat', category: 'food', maxStack: 16, icon: '/assets/crops/egg.png', hunger: 14, heal: 5, sellPrice: 5 },
-  cooked_meat: { id: 'cooked_meat', name: 'Cooked Meat', category: 'food', maxStack: 16, icon: '/assets/crops/fish.png', hunger: 40, heal: 22, stamina: 20, sellPrice: 12 },
+  raw_meat: { id: 'raw_meat', name: 'Raw Meat', category: 'food', maxStack: 16, icon: ICON_RAW_MEAT, hunger: 14, heal: 5, sellPrice: 5 },
+  cooked_meat: { id: 'cooked_meat', name: 'Cooked Meat', category: 'food', maxStack: 16, icon: ICON_COOKED_MEAT, hunger: 40, heal: 22, stamina: 20, sellPrice: 12 },
   grilled_fish: { id: 'grilled_fish', name: 'Grilled Fish', category: 'food', maxStack: 16, icon: '/assets/crops/fish.png', hunger: 36, heal: 18, speedBuffSec: 20, sellPrice: 15 },
-  bread: { id: 'bread', name: 'Fresh Bread', category: 'food', maxStack: 16, icon: '/assets/crops/wheat_05.png', hunger: 32, heal: 14, stamina: 30, sellPrice: 10 },
+  bread: { id: 'bread', name: 'Fresh Bread', category: 'food', maxStack: 16, icon: ICON_BREAD, hunger: 32, heal: 14, stamina: 30, sellPrice: 10 },
   pumpkin_soup: { id: 'pumpkin_soup', name: 'Pumpkin Soup', category: 'food', maxStack: 16, icon: '/assets/crops/pumpkin_05.png', hunger: 50, heal: 35, hasteBuffSec: 35, sellPrice: 22 },
   carrot_stew: { id: 'carrot_stew', name: 'Carrot Stew', category: 'food', maxStack: 16, icon: '/assets/crops/carrot_05.png', hunger: 42, heal: 25, speedBuffSec: 35, sellPrice: 18 },
-  healing_potion: { id: 'healing_potion', name: 'Crystal Tonic', category: 'food', maxStack: 8, icon: '/assets/ui/expression_love.png', heal: 65, stamina: 50, sellPrice: 35 },
+  healing_potion: { id: 'healing_potion', name: 'Crystal Tonic', category: 'food', maxStack: 8, icon: ICON_POTION, heal: 65, stamina: 50, sellPrice: 35 },
 
   // Seeds
-  seeds_wheat: { id: 'seeds_wheat', name: 'Wheat Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'wheat', sellPrice: 2 },
-  seeds_carrot: { id: 'seeds_carrot', name: 'Carrot Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'carrot', sellPrice: 3 },
-  seeds_potato: { id: 'seeds_potato', name: 'Potato Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'potato', sellPrice: 3 },
-  seeds_pumpkin: { id: 'seeds_pumpkin', name: 'Pumpkin Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'pumpkin', sellPrice: 5 },
-  seeds_sunflower: { id: 'seeds_sunflower', name: 'Sunflower Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'sunflower', sellPrice: 4 },
+  seeds_wheat: { id: 'seeds_wheat', name: 'Wheat Seeds', category: 'seed', maxStack: 64, icon: '/assets/crops/seeds_generic.png', cropId: 'wheat', sellPrice: 2 },
+  seeds_carrot: { id: 'seeds_carrot', name: 'Carrot Seeds', category: 'seed', maxStack: 64, icon: '/assets/crops/seeds_generic.png', cropId: 'carrot', sellPrice: 3 },
+  seeds_potato: { id: 'seeds_potato', name: 'Potato Seeds', category: 'seed', maxStack: 64, icon: '/assets/crops/seeds_generic.png', cropId: 'potato', sellPrice: 3 },
+  seeds_pumpkin: { id: 'seeds_pumpkin', name: 'Pumpkin Seeds', category: 'seed', maxStack: 64, icon: '/assets/crops/seeds_generic.png', cropId: 'pumpkin', sellPrice: 5 },
+  seeds_sunflower: { id: 'seeds_sunflower', name: 'Sunflower Seeds', category: 'seed', maxStack: 64, icon: '/assets/crops/seeds_generic.png', cropId: 'sunflower', sellPrice: 4 },
 
   // Harvested crops (all 11)
   wheat: { id: 'wheat', name: 'Wheat', category: 'crop', maxStack: 64, icon: '/assets/crops/wheat_05.png', hunger: 8, sellPrice: 4 },
   carrot: { id: 'carrot', name: 'Carrot', category: 'crop', maxStack: 64, icon: '/assets/crops/carrot_05.png', hunger: 14, heal: 5, sellPrice: 5 },
   potato: { id: 'potato', name: 'Potato', category: 'crop', maxStack: 64, icon: '/assets/crops/potato_05.png', hunger: 15, heal: 4, sellPrice: 5 },
   pumpkin: { id: 'pumpkin', name: 'Pumpkin', category: 'crop', maxStack: 64, icon: '/assets/crops/pumpkin_05.png', hunger: 22, heal: 8, sellPrice: 9 },
-  cabbage: { id: 'cabbage', name: 'Cabbage', category: 'crop', maxStack: 64, icon: '/assets/crops/cabbage_04.png', hunger: 16, heal: 6, sellPrice: 6 },
+  cabbage: { id: 'cabbage', name: 'Cabbage', category: 'crop', maxStack: 64, icon: '/assets/crops/cabbage_05.png', hunger: 16, heal: 6, sellPrice: 6 },
   cauliflower: { id: 'cauliflower', name: 'Cauliflower', category: 'crop', maxStack: 64, icon: '/assets/crops/cauliflower_05.png', hunger: 18, heal: 7, sellPrice: 7 },
-  kale: { id: 'kale', name: 'Kale', category: 'crop', maxStack: 64, icon: '/assets/crops/wheat_05.png', hunger: 12, heal: 6, sellPrice: 5 },
+  kale: { id: 'kale', name: 'Kale', category: 'crop', maxStack: 64, icon: '/assets/crops/kale_05.png', hunger: 12, heal: 6, sellPrice: 5 },
   parsnip: { id: 'parsnip', name: 'Parsnip', category: 'crop', maxStack: 64, icon: '/assets/crops/parsnip_05.png', hunger: 14, heal: 5, sellPrice: 5 },
   radish: { id: 'radish', name: 'Radish', category: 'crop', maxStack: 64, icon: '/assets/crops/radish_05.png', hunger: 12, heal: 4, sellPrice: 5 },
-  beetroot: { id: 'beetroot', name: 'Beetroot', category: 'crop', maxStack: 64, icon: '/assets/crops/beetroot_03.png', hunger: 14, heal: 5, sellPrice: 6 },
-  sunflower: { id: 'sunflower', name: 'Sunflower', category: 'crop', maxStack: 64, icon: '/assets/crops/wheat_05.png', hunger: 10, heal: 10, sellPrice: 8 },
+  beetroot: { id: 'beetroot', name: 'Beetroot', category: 'crop', maxStack: 64, icon: '/assets/crops/beetroot_05.png', hunger: 14, heal: 5, sellPrice: 6 },
+  sunflower: { id: 'sunflower', name: 'Sunflower', category: 'crop', maxStack: 64, icon: '/assets/crops/sunflower_05.png', hunger: 10, heal: 10, sellPrice: 8 },
 
   // Placeable key stations/blocks
   workbench: { id: 'workbench', name: 'Workbench', category: 'block', maxStack: 16, icon: '/assets/ui/hammer.png', blockType: 'workbench' },
-  furnace: { id: 'furnace', name: 'Furnace', category: 'block', maxStack: 16, icon: '/assets/crops/rock.png', blockType: 'furnace' },
-  chest: { id: 'chest', name: 'Chest', category: 'block', maxStack: 16, icon: '/assets/ui/basket.png', blockType: 'chest' },
+  furnace: { id: 'furnace', name: 'Furnace', category: 'block', maxStack: 16, icon: ICON_FURNACE, blockType: 'furnace' },
+  chest: { id: 'chest', name: 'Chest', category: 'block', maxStack: 16, icon: '/assets/crops/crate_base.png', blockType: 'chest' },
   bed: { id: 'bed', name: 'Bed', category: 'block', maxStack: 8, icon: '/assets/ui/expression_love.png', blockType: 'bed' },
-  campfire: { id: 'campfire', name: 'Campfire', category: 'block', maxStack: 16, icon: '/assets/crops/wood.png', blockType: 'campfire' },
-  torch: { id: 'torch', name: 'Torch', category: 'block', maxStack: 64, icon: '/assets/ui/indicator.png', blockType: 'torch' },
+  campfire: { id: 'campfire', name: 'Campfire', category: 'block', maxStack: 16, icon: ICON_TORCH, blockType: 'campfire' },
+  torch: { id: 'torch', name: 'Torch', category: 'block', maxStack: 64, icon: ICON_TORCH, blockType: 'torch' },
   fence: { id: 'fence', name: 'Fence', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'fence' },
   fence_gate_closed: { id: 'fence_gate_closed', name: 'Fence Gate', category: 'block', maxStack: 32, icon: '/assets/crops/wood.png', blockType: 'fence_gate_closed' },
   bridge: { id: 'bridge', name: 'Wood Bridge', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'bridge' },
-  cliff_ladder: { id: 'cliff_ladder', name: 'Mine Ladder / Rope', category: 'block', maxStack: 64, icon: '/assets/ui/arrow_up.png', blockType: 'cliff_ladder', description: 'Place in dug shafts or cliffs to climb straight up & down.' },
+  cliff_ladder: { id: 'cliff_ladder', name: 'Mine Ladder / Rope', category: 'block', maxStack: 64, icon: ICON_LADDER, blockType: 'cliff_ladder', description: 'Place in dug shafts or cliffs to climb straight up & down.' },
   coracle: { id: 'coracle', name: 'Coracle Boat', category: 'misc', maxStack: 4, icon: '/assets/other/spr_deco_coracle_land.png', description: 'Press E near water to launch & sail between Realm Villages. Fish straight from the boat!', sellPrice: 15 },
   door_closed: { id: 'door_closed', name: 'Door', category: 'block', maxStack: 32, icon: '/assets/crops/wood.png', blockType: 'door_closed' },
   wood_wall: { id: 'wood_wall', name: 'Wood Wall', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'wood_wall' },
   stone_wall: { id: 'stone_wall', name: 'Stone Wall', category: 'block', maxStack: 64, icon: '/assets/crops/rock.png', blockType: 'stone_wall' },
-  lantern: { id: 'lantern', name: 'Lantern', category: 'block', maxStack: 32, icon: '/assets/ui/indicator.png', blockType: 'lantern' },
-  anvil: { id: 'anvil', name: 'Anvil', category: 'block', maxStack: 8, icon: '/assets/crops/rock.png', blockType: 'anvil' },
+  lantern: { id: 'lantern', name: 'Lantern', category: 'block', maxStack: 32, icon: ICON_LANTERN, blockType: 'lantern' },
+  anvil: { id: 'anvil', name: 'Anvil', category: 'block', maxStack: 8, icon: ICON_ANVIL, blockType: 'anvil' },
   signpost: { id: 'signpost', name: 'Signpost', category: 'block', maxStack: 16, icon: '/assets/crops/wood.png', blockType: 'signpost' },
 
   // Upgraded tools (tier bonuses tracked by highest owned / equipped)

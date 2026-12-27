@@ -688,14 +688,27 @@ async function bootstrapV2(): Promise<void> {
 
     if (bagGrid) {
       bagGrid.innerHTML = '';
+      const SEED_COLORS: Record<string, string> = {
+        wheat: '#facc15',
+        carrot: '#f97316',
+        potato: '#d6a46c',
+        pumpkin: '#ea580c',
+        sunflower: '#fde047',
+      };
+      const renderSlotIcon = (def: typeof ITEM_DEFS[string] | undefined, count: number, size: number): string => {
+        const dot = def?.cropId && SEED_COLORS[def.cropId]
+          ? `<span style="position:absolute;top:4px;left:4px;width:7px;height:7px;border-radius:50%;background:${SEED_COLORS[def.cropId]};border:1px solid #451a03;"></span>`
+          : '';
+        return `${dot}<img src="${def?.icon ?? '/assets/ui/basket.png'}" alt="${def?.name ?? ''}" style="width:${size}px;height:${size}px;object-fit:contain;image-rendering:pixelated;display:block;pointer-events:none;" /><span style="position:absolute;bottom:2px;right:2px;padding:0 4px;border-radius:4px;background:rgba(28,25,23,0.85);font:700 10px/14px Outfit,sans-serif;color:#fef3c7;pointer-events:none;">${count}</span>`;
+      };
       inventory.bag.forEach((slot, idx) => {
         const el = document.createElement('button');
         el.type = 'button';
-        el.style.cssText = 'position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:48px;height:48px;border-radius:6px;border:2px solid #a16207;background:rgba(255,251,235,0.85);cursor:pointer;';
+        el.style.cssText = 'position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:52px;height:52px;padding:4px;border-radius:6px;border:2px solid #a16207;background:rgba(255,251,235,0.9);cursor:pointer;';
         if (slot) {
           const def = ITEM_DEFS[slot.itemId];
           el.title = `${def?.name ?? slot.itemId} ×${slot.count} (Click to use/eat)`;
-          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" style="width:24px;height:24px;image-rendering:pixelated;" /><span style="position:absolute;bottom:2px;right:4px;font:700 10px sans-serif;color:#451a03;">${slot.count}</span>`;
+          el.innerHTML = renderSlotIcon(def, slot.count, 32);
           el.onclick = () => {
             if (def?.category === 'food' && (def.hunger || def.heal)) {
               inventory.removeItem(slot.itemId, 1);
@@ -729,7 +742,7 @@ async function bootstrapV2(): Promise<void> {
       hotbarTools.forEach((t) => {
         const el = document.createElement('div');
         el.style.cssText = 'display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:6px;border:1px solid #a16207;background:rgba(255,255,255,0.65);';
-        el.innerHTML = `<img src="${t.icon}" title="${t.name}" style="width:22px;height:22px;image-rendering:pixelated;" />`;
+        el.innerHTML = `<img src="${t.icon}" title="${t.name}" style="width:24px;height:24px;object-fit:contain;image-rendering:pixelated;" />`;
         hotGrid.appendChild(el);
       });
     }
@@ -746,7 +759,7 @@ async function bootstrapV2(): Promise<void> {
         const ingText = r.ingredients.map((i) => `${i.count} ${ITEM_DEFS[i.itemId]?.name ?? i.itemId}`).join(', ');
         card.innerHTML = `
           <div style="display:flex;align-items:center;gap:8px;">
-            <img src="${out?.icon ?? '/assets/ui/hammer.png'}" style="width:24px;height:24px;image-rendering:pixelated;" />
+            <img src="${out?.icon ?? '/assets/ui/hammer.png'}" style="width:26px;height:26px;object-fit:contain;image-rendering:pixelated;" />
             <div>
               <div style="font:700 12px Outfit,sans-serif;color:#1c1917;">${out?.name ?? r.outputId} ×${r.outputCount}</div>
               <div style="font:500 10.5px Outfit,sans-serif;color:#57534e;">${ingText}${r.station ? ` · (${r.station})` : ''}</div>
@@ -829,7 +842,8 @@ async function bootstrapV2(): Promise<void> {
         el.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:6px;border:2px solid #92400e;background:rgba(255,251,235,0.85);cursor:pointer;';
         if (slot) {
           const def = ITEM_DEFS[slot.itemId];
-          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" style="width:22px;height:22px;image-rendering:pixelated;" /><span style="position:absolute;bottom:2px;right:4px;font:700 10px sans-serif;color:#451a03;">${slot.count}</span>`;
+          el.title = `${def?.name ?? slot.itemId} ×${slot.count}`;
+          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" alt="${def?.name ?? ''}" style="width:28px;height:28px;object-fit:contain;image-rendering:pixelated;pointer-events:none;" /><span style="position:absolute;bottom:2px;right:2px;padding:0 4px;border-radius:4px;background:rgba(28,25,23,0.85);font:700 10px/14px Outfit,sans-serif;color:#fef3c7;pointer-events:none;">${slot.count}</span>`;
           el.onclick = () => {
             inventory.transferChestToBag(activeChestKey, idx);
             audio.playUiClick();
@@ -848,7 +862,8 @@ async function bootstrapV2(): Promise<void> {
         el.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:6px;border:2px solid #a16207;background:rgba(255,251,235,0.85);cursor:pointer;';
         if (slot) {
           const def = ITEM_DEFS[slot.itemId];
-          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" style="width:22px;height:22px;image-rendering:pixelated;" /><span style="position:absolute;bottom:2px;right:4px;font:700 10px sans-serif;color:#451a03;">${slot.count}</span>`;
+          el.title = `${def?.name ?? slot.itemId} ×${slot.count}`;
+          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" alt="${def?.name ?? ''}" style="width:28px;height:28px;object-fit:contain;image-rendering:pixelated;pointer-events:none;" /><span style="position:absolute;bottom:2px;right:2px;padding:0 4px;border-radius:4px;background:rgba(28,25,23,0.85);font:700 10px/14px Outfit,sans-serif;color:#fef3c7;pointer-events:none;">${slot.count}</span>`;
           el.onclick = () => {
             inventory.transferBagToChest(idx, activeChestKey);
             audio.playUiClick();
