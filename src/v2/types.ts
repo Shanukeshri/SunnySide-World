@@ -29,6 +29,8 @@ export type BlockType =
   | 'door_open'
   | 'roof_tile'
   | 'fence'
+  | 'fence_gate_closed'
+  | 'fence_gate_open'
   | 'cliff_ladder'
   | 'cave_entrance'
   | 'tilled_soil'
@@ -44,6 +46,11 @@ export type BlockType =
   | 'bookshelf'
   | 'chest'
   | 'workbench'
+  | 'furnace'
+  | 'campfire'
+  | 'torch'
+  | 'anvil'
+  | 'signpost'
   | 'potted_plant'
   | 'lantern';
 
@@ -78,6 +85,8 @@ export interface BlockDef {
   solid: boolean;
   supportsAbove: boolean;
   walkableTop: boolean;
+  topHeightOffset?: number;
+  requireJumpToEnter?: boolean;
   transparent: boolean;
   topSpriteId: string;
   sideSpriteId?: string;

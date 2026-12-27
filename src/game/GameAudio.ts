@@ -10,15 +10,78 @@ class SoundSynthesizer {
 
   private bgmAudio: HTMLAudioElement | null = null;
   private bgmStarted = false;
-  private readonly BGM_VOLUME = 0.10;
+  private masterVolume = 1.0;
+  private musicVolume = 0.4;
+  private sfxVolume = 0.85;
+  private ambienceVolume = 0.6;
+  private readonly BGM_BASE_VOLUME = 0.25;
+  private rainNode: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   constructor() {
     if (typeof window !== "undefined") {
       (window as any).GameAudio = this;
+      this.loadVolumes();
     }
     // Attempt instant autoplay on site arrival, with user interaction fallbacks
     this.startBgm();
     this.setupUserInteractionListener();
+  }
+
+  private loadVolumes() {
+    try {
+      const raw = localStorage.getItem("sunnyside_audio_prefs");
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (typeof p.master === "number") this.masterVolume = p.master;
+      if (typeof p.music === "number") this.musicVolume = p.music;
+      if (typeof p.sfx === "number") this.sfxVolume = p.sfx;
+      if (typeof p.ambience === "number") this.ambienceVolume = p.ambience;
+      if (typeof p.muted === "boolean") this.enabled = !p.muted;
+    } catch {}
+  }
+
+  private saveVolumes() {
+    try {
+      localStorage.setItem("sunnyside_audio_prefs", JSON.stringify({
+        master: this.masterVolume,
+        music: this.musicVolume,
+        sfx: this.sfxVolume,
+        ambience: this.ambienceVolume,
+        muted: !this.enabled,
+      }));
+    } catch {}
+  }
+
+  public getVolumes() {
+    return {
+      master: this.masterVolume,
+      music: this.musicVolume,
+      sfx: this.sfxVolume,
+      ambience: this.ambienceVolume,
+      muted: !this.enabled,
+    };
+  }
+
+  public setVolumes(v: Partial<{ master: number; music: number; sfx: number; ambience: number }>) {
+    if (typeof v.master === "number") this.masterVolume = Math.max(0, Math.min(1, v.master));
+    if (typeof v.music === "number") this.musicVolume = Math.max(0, Math.min(1, v.music));
+    if (typeof v.sfx === "number") this.sfxVolume = Math.max(0, Math.min(1, v.sfx));
+    if (typeof v.ambience === "number") this.ambienceVolume = Math.max(0, Math.min(1, v.ambience));
+    this.applyVolumeNodes();
+    this.saveVolumes();
+  }
+
+  private applyVolumeNodes() {
+    if (this.masterGain) {
+      this.masterGain.gain.value = this.enabled ? 0.25 * this.masterVolume * this.sfxVolume : 0;
+    }
+    if (this.bgmAudio) {
+      this.bgmAudio.volume = this.enabled ? this.BGM_BASE_VOLUME * this.masterVolume * this.musicVolume : 0;
+    }
+    if (this.rainNode && this.ctx) {
+      const target = this.enabled ? 0.14 * this.masterVolume * this.ambienceVolume : 0;
+      this.rainNode.gain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.25);
+    }
   }
 
   private setupUserInteractionListener() {
@@ -46,14 +109,13 @@ class SoundSynthesizer {
     if (!this.bgmAudio) {
       this.bgmAudio = new Audio("/audio/bgm.wav");
       this.bgmAudio.loop = true;
-      this.bgmAudio.volume = this.enabled ? this.BGM_VOLUME : 0;
+      this.bgmAudio.volume = this.enabled ? this.BGM_BASE_VOLUME * this.masterVolume * this.musicVolume : 0;
     }
     if (this.enabled && this.bgmAudio.paused) {
       this.bgmAudio.play().then(() => {
         this.bgmStarted = true;
-      }).catch((e) => {
+      }).catch(() => {
         // Autoplay policy might block until next interaction
-        console.warn("BGM autoplay pending user interaction:", e);
       });
     }
   }
@@ -81,15 +143,11 @@ class SoundSynthesizer {
 
   public toggleMute(): boolean {
     this.enabled = !this.enabled;
-    if (this.masterGain) {
-      this.masterGain.gain.value = this.enabled ? 0.25 : 0;
+    this.applyVolumeNodes();
+    if (this.enabled && this.bgmAudio && this.bgmAudio.paused) {
+      this.bgmAudio.play().catch(() => {});
     }
-    if (this.bgmAudio) {
-      this.bgmAudio.volume = this.enabled ? this.BGM_VOLUME : 0;
-      if (this.enabled && this.bgmAudio.paused) {
-        this.bgmAudio.play().catch(() => {});
-      }
-    }
+    this.saveVolumes();
     return !this.enabled;
   }
 
@@ -428,6 +486,131 @@ class SoundSynthesizer {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.12);
+  }
+
+  public playBlockBreak() {
+    this.playTone(220, 75, 0.14, "square", 0.16);
+  }
+
+  public playDig() {
+    this.playTone(170, 65, 0.11, "triangle", 0.22);
+  }
+
+  public playWater() {
+    this.playTone(540, 260, 0.15, "sine", 0.14);
+  }
+
+  public playCast() {
+    this.playTone(300, 680, 0.16, "sine", 0.12);
+  }
+
+  public playSplash() {
+    this.playTone(360, 110, 0.18, "sine", 0.2);
+  }
+
+  public playBite() {
+    this.playTone(880, 1170, 0.14, "triangle", 0.24);
+  }
+
+  public playCatch() {
+    this.playArpeggio([523, 659, 784, 1047], 0.08, 0.18, "triangle");
+  }
+
+  public playShieldBlock() {
+    this.playTone(900, 260, 0.12, "square", 0.18);
+  }
+
+  public playDoorCreak() {
+    this.playTone(190, 130, 0.18, "sawtooth", 0.09);
+  }
+
+  public playThunder() {
+    this.playTone(95, 32, 0.9, "sawtooth", 0.22);
+  }
+
+  public playUiClick() {
+    this.playTone(620, 440, 0.05, "sine", 0.08);
+  }
+
+  public playEnemyDeath() {
+    this.playTone(240, 52, 0.26, "sawtooth", 0.2);
+  }
+
+  public playAnimalSound(species: string) {
+    if (species === "cow") this.playTone(160, 115, 0.35, "sawtooth", 0.07);
+    else if (species === "sheep") this.playTone(320, 280, 0.22, "triangle", 0.08);
+    else if (species === "chicken") this.playTone(760, 520, 0.1, "sine", 0.07);
+    else if (species === "duck") this.playTone(540, 380, 0.12, "square", 0.05);
+    else if (species === "pig") this.playTone(210, 160, 0.14, "sawtooth", 0.06);
+  }
+
+  public setWeatherAmbience(weather: "clear" | "overcast" | "rain" | "storm") {
+    if (!this.enabled) return;
+    if (weather === "rain" || weather === "storm") {
+      this.initContext();
+      if (!this.ctx) return;
+      if (!this.rainNode) {
+        const len = this.ctx.sampleRate * 2;
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = weather === "storm" ? 1300 : 950;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.0;
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        src.start();
+        this.rainNode = { src, gain };
+      }
+      const vol = (weather === "storm" ? 0.18 : 0.10) * this.masterVolume * this.ambienceVolume;
+      this.rainNode.gain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.4);
+    } else if (this.rainNode && this.ctx) {
+      this.rainNode.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.5);
+    }
+  }
+
+  private playTone(freqStart: number, freqEnd: number, dur: number, type: OscillatorType, vol: number) {
+    if (!this.enabled) return;
+    this.initContext();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur);
+  }
+
+  private playArpeggio(freqs: number[], step: number, vol: number, type: OscillatorType) {
+    if (!this.enabled) return;
+    this.initContext();
+    if (!this.ctx || !this.masterGain) return;
+    freqs.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = this.ctx.currentTime + i * step;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(vol, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    });
   }
 }
 

@@ -66,6 +66,7 @@ export interface AnimationRenderState {
   playerHopOffset?: number; // legacy hop offset
   flipX: boolean; // true when facing LEFT
   deathAlpha?: number; // visual fade on death
+  fallOffsetPx?: number; // visual Y offset when airborne over a lower ground tile
   action?: string;
   showTool?: boolean;
   hasTool?: boolean;

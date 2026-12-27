@@ -267,10 +267,25 @@ export class EntityManagerV2 {
   public activeTool: V2ToolType = 'hammer';
   public fishingState: 'NONE' | 'CASTING' | 'WAITING' | 'REELING' | 'CAUGHT' = 'NONE';
   public fishingTimer = 0;
+  public fishingBobber: { x: number; y: number; z: number } | null = null;
   public rollTimer = 0;
+  public rollCooldown = 0;
   public hurtTimer = 0;
   public isDead = false;
   public deathTimer = 0;
+  public isDowned = false;
+  public downedTimer = 0;
+  public stuckTimer = 0;
+  public footstepTimer = 0;
+  public onPlayerDied?: () => void;
+  public onPlayerHurt?: () => void;
+  public onShieldBlock?: () => void;
+  public onFootstep?: (surface: 'grass' | 'dirt' | 'sand' | 'water' | 'wood') => void;
+  public onFishCaught?: (x: number, y: number, z: number) => void;
+  public onFishBite?: () => void;
+  public onEnemyKilled?: (en: V2Enemy, z: number) => void;
+  public onAnimalHunted?: (species: string, x: number, y: number, z: number) => void;
+  public onInteractNpc?: (npc: NPC) => void;
 
   // Compatibility state for HUD & networking
   public player = {
@@ -393,20 +408,132 @@ export class EntityManagerV2 {
     this.syncPlayerMirror(spawn.z);
   }
 
-  findSafeSpawn(world: WorldV2, startX: number, startY: number): { x: number; y: number; z: number } {
-    for (let r = 0; r <= 18; r++) {
+  public validateAndResolveSpawn(
+    world: WorldV2,
+    startX: number,
+    startY: number,
+    minConnectedTiles = 16
+  ): { x: number; y: number; z: number; relocated: boolean; builtPlatform: boolean } {
+    const isCandidateSafe = (tx: number, ty: number): { safe: boolean; z: number } => {
+      const cell = world.getTerrainCell(tx, ty);
+      if (!cell || cell.waterLevel > 0) return { safe: false, z: 0 };
+      const topZ = world.blockMap.getColumnTopZ(tx, ty);
+      if (topZ < 0) return { safe: false, z: 0 };
+      const topBlock = world.blockMap.getBlock(tx, ty, topZ);
+      if (!topBlock || !BLOCK_DEFS[topBlock.type].walkableTop || BLOCK_DEFS[topBlock.type].requireJumpToEnter) {
+        return { safe: false, z: 0 };
+      }
+      if (!this.detector.isWalkable(tx + 0.5, ty + 0.5)) return { safe: false, z: 0 };
+
+      // Check at least 2 adjacent cardinal exits
+      const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      let exits = 0;
+      for (const [dx, dy] of dirs) {
+        if (
+          world.canTraverse(tx, ty, tx + dx, ty + dy).walkable &&
+          this.detector.isWalkable(tx + dx + 0.5, ty + dy + 0.5)
+        ) {
+          exits++;
+        }
+      }
+      if (exits < 2) return { safe: false, z: 0 };
+
+      // BFS reachability check so player can never spawn in a closed yard / tiny pillar / pit
+      const visited = new Set<string>();
+      const queue: Array<[number, number]> = [[tx, ty]];
+      visited.add(`${tx},${ty}`);
+      let idx = 0;
+      while (idx < queue.length && visited.size < minConnectedTiles) {
+        const [cx, cy] = queue[idx++];
+        for (const [dx, dy] of dirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          const key = `${nx},${ny}`;
+          if (visited.has(key)) continue;
+          if (
+            world.canTraverse(cx, cy, nx, ny).walkable &&
+            this.detector.isWalkable(nx + 0.5, ny + 0.5)
+          ) {
+            visited.add(key);
+            queue.push([nx, ny]);
+          }
+        }
+      }
+      if (visited.size < minConnectedTiles) return { safe: false, z: 0 };
+
+      const surf = world.getSurfaceAt(tx, ty);
+      return { safe: true, z: surf.surfaceZ >= 0 ? surf.surfaceZ : cell.height };
+    };
+
+    const baseTx = Math.floor(startX);
+    const baseTy = Math.floor(startY);
+    const direct = isCandidateSafe(baseTx, baseTy);
+    if (direct.safe) {
+      return { x: baseTx + 0.5, y: baseTy + 0.5, z: direct.z, relocated: false, builtPlatform: false };
+    }
+
+    for (let r = 1; r <= 48; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
-          const tx = startX + dx;
-          const ty = startY + dy;
-          const cell = world.getTerrainCell(tx, ty);
-          if (cell && cell.waterLevel === 0 && cell.slope <= 1) {
-            return { x: tx + 0.5, y: ty + 0.5, z: cell.height };
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const tx = baseTx + dx;
+          const ty = baseTy + dy;
+          const check = isCandidateSafe(tx, ty);
+          if (check.safe) {
+            return { x: tx + 0.5, y: ty + 0.5, z: check.z, relocated: true, builtPlatform: false };
           }
         }
       }
     }
-    return { x: startX + 0.5, y: startY + 0.5, z: 3 };
+
+    // Last-resort safety net: construct a safe 3x3 wooden dock at sea level so game never softlocks
+    const dockZ = 2;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        world.blockMap.placeBlock('wood_floor', baseTx + dx, baseTy + dy, dockZ, 'system', {
+          allowOverwrite: true,
+          skipSupportCheck: true,
+          recordPlayerEdit: false,
+        });
+      }
+    }
+    console.warn('[SpawnSafety] Built emergency 3x3 wooden platform at', baseTx, baseTy);
+    return { x: baseTx + 0.5, y: baseTy + 0.5, z: dockZ + 1, relocated: true, builtPlatform: true };
+  }
+
+  public ensurePlayerNotStuck(world: WorldV2): boolean {
+    const safe = this.validateAndResolveSpawn(world, this.playerEntity.position.x, this.playerEntity.position.y, 12);
+    if (safe.relocated) {
+      this.playerEntity.position.x = safe.x;
+      this.playerEntity.position.y = safe.y;
+      this.visualZ.set(this.playerEntity.id, safe.z);
+      this.verticalVel.set(this.playerEntity.id, 0);
+      this.syncPlayerMirror(safe.z);
+    }
+    return safe.relocated;
+  }
+
+  public respawnPlayer(world: WorldV2, preferred?: { x: number; y: number; z: number } | null): void {
+    const target = preferred ?? { x: 18, y: 12, z: 3 };
+    const safe = this.validateAndResolveSpawn(world, target.x, target.y, 16);
+    this.isDead = false;
+    this.isDowned = false;
+    this.deathTimer = 0;
+    this.hurtTimer = 0;
+    this.playerEntity.health = this.player.maxHealth;
+    this.player.health = this.player.maxHealth;
+    this.player.hunger = Math.max(60, this.player.hunger);
+    this.player.stamina = this.player.maxStamina;
+    this.playerEntity.position.x = safe.x;
+    this.playerEntity.position.y = safe.y;
+    this.visualZ.set(this.playerEntity.id, safe.z);
+    this.verticalVel.set(this.playerEntity.id, 0);
+    this.syncPlayerMirror(safe.z);
+  }
+
+  findSafeSpawn(world: WorldV2, startX: number, startY: number): { x: number; y: number; z: number } {
+    const res = this.validateAndResolveSpawn(world, startX, startY, 16);
+    return { x: res.x, y: res.y, z: res.z };
   }
 
   spawnAnimalsInVisibleChunks(world: WorldV2, centerX: number, centerY: number): void {
@@ -578,7 +705,19 @@ export class EntityManagerV2 {
     } else {
       p.stamina = Math.min(p.maxStamina, p.stamina + dt * 12);
     }
-    p.hunger = Math.max(0, p.hunger - dt * 0.25);
+    // Hunger / stamina coupling: high hunger regenerates HP, 0 hunger slowly starves
+    p.hunger = Math.max(0, p.hunger - dt * (canSprint ? 0.55 : 0.2));
+    if (p.hunger >= 75 && pe.health < p.maxHealth && !this.isDead) {
+      pe.health = Math.min(p.maxHealth, pe.health + dt * 1.4);
+      p.health = pe.health;
+    } else if (p.hunger <= 0 && !this.isDead) {
+      pe.health = Math.max(0, pe.health - dt * 1.8);
+      p.health = pe.health;
+      if (pe.health <= 0) {
+        this.isDead = true;
+        this.onPlayerDied?.();
+      }
+    }
 
     const baseSpeed = canSprint ? SPRINT_SPEED : WALK_SPEED;
     pe.movement.speed = p.inWater ? baseSpeed * SWIM_MULTIPLIER : baseSpeed;
@@ -641,21 +780,45 @@ export class EntityManagerV2 {
     const z = this.getEntityZ(pe.id, pe.position.x, pe.position.y, world, dt);
     const groundZ = this.getGroundZ(pe.position.x, pe.position.y, world);
 
+    // Surface-aware footsteps synced with movement
+    if (pe.movement.isMoving && !this.isDead) {
+      const stepInterval = p.isSprinting ? 0.26 : p.inWater ? 0.44 : 0.36;
+      this.footstepTimer += dt;
+      if (this.footstepTimer >= stepInterval) {
+        this.footstepTimer = 0;
+        const surf = world.getSurfaceAt(Math.floor(pe.position.x), Math.floor(pe.position.y));
+        const kind = p.inWater
+          ? 'water'
+          : surf.surfaceType === 'bridge' || surf.surfaceType === 'wood_floor' || surf.surfaceType === 'pier'
+          ? 'wood'
+          : surf.surfaceType === 'sand'
+          ? 'sand'
+          : surf.surfaceType === 'dirt' || surf.surfaceType === 'dirt_path' || surf.surfaceType === 'tilled_soil'
+          ? 'dirt'
+          : 'grass';
+        this.onFootstep?.(kind);
+      }
+    } else {
+      this.footstepTimer = 0.2;
+    }
+
+    // Passive self-stuck watchdog: if holding input > 1s without moving on invalid tile, nudge out
+    if (len > 0.2 && Math.hypot(pe.position.x - prevX, pe.position.y - prevY) < 0.005) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer > 1.0 && !this.detector.isWalkable(pe.position.x, pe.position.y)) {
+        this.ensurePlayerNotStuck(world);
+        this.stuckTimer = 0;
+      }
+    } else {
+      this.stuckTimer = 0;
+    }
+
     // Update timers
     if (this.hurtTimer > 0) this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     if (this.rollTimer > 0) this.rollTimer = Math.max(0, this.rollTimer - dt);
+    if (this.rollCooldown > 0) this.rollCooldown = Math.max(0, this.rollCooldown - dt);
     if (this.isDead) {
-      this.deathTimer -= dt;
-      if (this.deathTimer <= 0) {
-        this.isDead = false;
-        pe.health = p.maxHealth;
-        p.health = p.maxHealth;
-        const spawn = this.findSafeSpawn(world, 18, 12);
-        pe.position.x = spawn.x;
-        pe.position.y = spawn.y;
-        this.visualZ.set(pe.id, spawn.z);
-        this.verticalVel.set(pe.id, 0);
-      }
+      this.deathTimer += dt;
     }
 
     // Fishing state machine (cancel cleanly if player moves away)
@@ -664,11 +827,12 @@ export class EntityManagerV2 {
       if (len > 0.1) {
         this.fishingState = 'NONE';
         this.fishingTimer = 0;
+        this.fishingBobber = null;
       } else {
         this.fishingTimer -= dt;
         if (this.fishingState === 'CASTING' && this.fishingTimer <= 0) {
           this.fishingState = 'WAITING';
-          this.fishingTimer = 1.2;
+          this.fishingTimer = 1.4 + Math.random() * 1.4;
           pe.anim.currentFrame = 14;
           pe.anim.frameTimer = 0;
         } else if (this.fishingState === 'WAITING' && this.fishingTimer <= 0) {
@@ -676,15 +840,18 @@ export class EntityManagerV2 {
           this.fishingTimer = 0.85;
           pe.anim.currentFrame = 0;
           pe.anim.frameTimer = 0;
+          this.onFishBite?.();
         } else if (this.fishingState === 'REELING' && this.fishingTimer <= 0) {
           this.fishingState = 'CAUGHT';
           this.fishingTimer = 0.9;
           pe.anim.currentFrame = 0;
           pe.anim.frameTimer = 0;
           p.food += 1;
+          this.onFishCaught?.(pe.position.x, pe.position.y, z);
           this.spawnVfx('vfx_glint_1', pe.position.x, pe.position.y - 0.6, z, 6, 0.08, 1.5);
         } else if (this.fishingState === 'CAUGHT' && this.fishingTimer <= 0) {
           this.fishingState = 'NONE';
+          this.fishingBobber = null;
           pe.anim.currentFrame = 0;
           pe.anim.frameTimer = 0;
         }
@@ -807,13 +974,19 @@ export class EntityManagerV2 {
     });
   }
 
-  public triggerRoll(): void {
-    if (this.rollTimer > 0 || this.isDead) return;
-    this.rollTimer = 0.55;
+  public triggerRoll(): boolean {
+    if (this.rollTimer > 0 || this.rollCooldown > 0 || this.isDead || this.player.stamina < 12) return false;
+    this.rollTimer = 0.48;
+    this.rollCooldown = 0.72;
+    this.player.stamina = Math.max(0, this.player.stamina - 12);
     this.playerEntity.anim.currentFrame = 0;
     const dir = this.playerEntity.anim.flipX ? -1 : 1;
-    this.playerEntity.position.x += dir * 0.65;
+    const nx = this.playerEntity.position.x + dir * 0.65;
+    if (this.detector.isWalkable(nx, this.playerEntity.position.y)) {
+      this.playerEntity.position.x = nx;
+    }
     this.spawnVfx('vfx_dust_general', this.playerEntity.position.x, this.playerEntity.position.y, this.player.z, 8, 0.06, 1.5);
+    return true;
   }
 
   public feedOrEat(): void {
@@ -909,8 +1082,10 @@ export class EntityManagerV2 {
     }
 
     for (const n of this.npcs) {
-      if (Math.hypot(n.position.x - this.playerEntity.position.x, n.position.y - this.playerEntity.position.y) < 2.0) {
+      if (Math.hypot(n.position.x - this.playerEntity.position.x, n.position.y - this.playerEntity.position.y) < 2.2) {
         n.currentExpression = { type: 'chat', timer: 2.5 };
+        this.onInteractNpc?.(n);
+        break;
       }
     }
   }
@@ -1073,11 +1248,14 @@ export class EntityManagerV2 {
               this.hurtTimer = 0.45;
               this.playerEntity.health = Math.max(0, this.playerEntity.health - n.attackDamage);
               this.player.health = this.playerEntity.health;
+              this.onPlayerHurt?.();
               if (this.playerEntity.health <= 0) {
                 this.isDead = true;
-                this.deathTimer = 2.0;
+                this.deathTimer = 0;
+                this.onPlayerDied?.();
               }
             } else {
+              this.onShieldBlock?.();
               this.spawnVfx('vfx_glint_2', this.playerEntity.position.x, this.playerEntity.position.y - 0.3, this.player.z, 4, 0.06, 1.4);
             }
           }
@@ -1208,11 +1386,14 @@ export class EntityManagerV2 {
             this.hurtTimer = 0.45;
             this.playerEntity.health = Math.max(0, this.playerEntity.health - en.damage);
             this.player.health = this.playerEntity.health;
+            this.onPlayerHurt?.();
             if (this.playerEntity.health <= 0) {
               this.isDead = true;
-              this.deathTimer = 2.0;
+              this.deathTimer = 0;
+              this.onPlayerDied?.();
             }
           } else {
+            this.onShieldBlock?.();
             this.spawnVfx('vfx_glint_2', this.playerEntity.position.x, this.playerEntity.position.y - 0.3, this.player.z, 4, 0.06, 1.5);
           }
         } else if (en.attackAnimTimer && en.attackAnimTimer > 0) {
@@ -1406,7 +1587,8 @@ export class EntityManagerV2 {
     attackerX = this.playerEntity.position.x,
     attackerY = this.playerEntity.position.y,
     attackerId: string = 'local',
-    applyAuthoritative = true
+    applyAuthoritative = true,
+    world?: WorldV2
   ): boolean {
     let hit = false;
 
@@ -1429,7 +1611,9 @@ export class EntityManagerV2 {
             en.state = 'DEAD';
             en.deathTimer = 1.2;
             en.frame = 0;
+            const ez = world ? this.getVisualZ(en.id, en.x, en.y, world) : this.player.z;
             if (attackerId === 'local') this.player.stone += 1;
+            this.onEnemyKilled?.(en, ez);
           }
         }
         this.spawnVfx('vfx_glint_2', en.x, en.y - 0.3, this.player.z, 4, 0.06, 1.6);
@@ -1437,7 +1621,7 @@ export class EntityManagerV2 {
       }
     }
 
-    // 2. NPCs & Guards
+    // 2. NPCs & Guards (FIX: never pass undefined as any as world!)
     for (const n of this.npcs) {
       if (n.behaviorState === 'DEAD') continue;
       if (Math.hypot(n.position.x - worldX, n.position.y - worldY) < 2.0 || Math.hypot(n.position.x - attackerX, n.position.y - attackerY) < 1.7) {
@@ -1457,7 +1641,8 @@ export class EntityManagerV2 {
             }
           }
         }
-        this.spawnVfx('vfx_glint_2', n.position.x, n.position.y - 0.3, this.getEntityZ(n.id, n.position.x, n.position.y, undefined as any), 4, 0.06, 1.4);
+        const nz = world ? this.getVisualZ(n.id, n.position.x, n.position.y, world) : (this.visualZ.get(n.id) ?? this.player.z);
+        this.spawnVfx('vfx_glint_2', n.position.x, n.position.y - 0.3, nz, 4, 0.06, 1.4);
         hit = true;
       }
     }
@@ -1479,11 +1664,8 @@ export class EntityManagerV2 {
             a.behaviorState = 'DEAD';
             a.deathTimer = 1.0;
             a.clearTarget();
-            if (attackerId === 'local') {
-              this.player.hunger = Math.min(100, this.player.hunger + 18);
-              this.player.health = Math.min(100, this.player.health + 8);
-              this.playerEntity.health = this.player.health;
-            }
+            const az = world ? this.getVisualZ(a.id, a.position.x, a.position.y, world) : this.player.z;
+            this.onAnimalHunted?.(a.species, a.position.x, a.position.y, az);
           }
         }
         this.spawnVfx('vfx_dust_general', a.position.x, a.position.y - 0.2, this.player.z, 6, 0.06, 1.3);

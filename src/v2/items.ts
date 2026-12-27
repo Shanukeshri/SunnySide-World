@@ -1,0 +1,329 @@
+import type { BlockType } from './types';
+
+export type ItemCategory = 'tool' | 'weapon' | 'material' | 'food' | 'seed' | 'crop' | 'block' | 'misc';
+export type ToolTier = 'wood' | 'stone' | 'iron' | 'gold' | 'crystal';
+
+export interface ItemDef {
+  id: string;
+  name: string;
+  category: ItemCategory;
+  maxStack: number;
+  icon: string;
+  description?: string;
+  blockType?: BlockType;
+  heal?: number;
+  hunger?: number;
+  stamina?: number;
+  speedBuffSec?: number;
+  hasteBuffSec?: number;
+  cropId?: string;
+  sellPrice?: number;
+}
+
+export interface InventorySlot {
+  itemId: string;
+  count: number;
+  durability?: number;
+  maxDurability?: number;
+}
+
+export interface ToolDef {
+  id: 'axe' | 'pickaxe' | 'sword' | 'shovel' | 'water' | 'rod' | 'hammer' | 'carry';
+  name: string;
+  cooldown: number;
+  windupTime: number;
+  staminaCost: number;
+  range: number;
+  damage: number;
+  canHoldRepeat: boolean;
+  animName: 'AXE' | 'MINING' | 'ATTACK' | 'DIG' | 'WATERING' | 'CASTING' | 'HAMMERING' | 'DOING';
+  sfx: 'chop' | 'mine' | 'swing' | 'dig' | 'water' | 'cast' | 'build' | 'none';
+}
+
+export const TOOL_DEFS: Record<ToolDef['id'], ToolDef> = {
+  axe: {
+    id: 'axe',
+    name: 'Axe',
+    cooldown: 0.46,
+    windupTime: 0.16,
+    staminaCost: 4,
+    range: 2.3,
+    damage: 14,
+    canHoldRepeat: true,
+    animName: 'AXE',
+    sfx: 'chop',
+  },
+  pickaxe: {
+    id: 'pickaxe',
+    name: 'Pickaxe',
+    cooldown: 0.42,
+    windupTime: 0.15,
+    staminaCost: 4,
+    range: 2.6,
+    damage: 12,
+    canHoldRepeat: true,
+    animName: 'MINING',
+    sfx: 'mine',
+  },
+  sword: {
+    id: 'sword',
+    name: 'Sword',
+    cooldown: 0.34,
+    windupTime: 0.10,
+    staminaCost: 5,
+    range: 2.2,
+    damage: 22,
+    canHoldRepeat: true,
+    animName: 'ATTACK',
+    sfx: 'swing',
+  },
+  shovel: {
+    id: 'shovel',
+    name: 'Shovel',
+    cooldown: 0.40,
+    windupTime: 0.14,
+    staminaCost: 3,
+    range: 2.5,
+    damage: 8,
+    canHoldRepeat: true,
+    animName: 'DIG',
+    sfx: 'dig',
+  },
+  water: {
+    id: 'water',
+    name: 'Watering Can',
+    cooldown: 0.45,
+    windupTime: 0.14,
+    staminaCost: 2,
+    range: 2.8,
+    damage: 0,
+    canHoldRepeat: true,
+    animName: 'WATERING',
+    sfx: 'water',
+  },
+  rod: {
+    id: 'rod',
+    name: 'Fishing Rod',
+    cooldown: 0.55,
+    windupTime: 0.18,
+    staminaCost: 3,
+    range: 5.5,
+    damage: 0,
+    canHoldRepeat: false,
+    animName: 'CASTING',
+    sfx: 'cast',
+  },
+  hammer: {
+    id: 'hammer',
+    name: 'Build',
+    cooldown: 0.18,
+    windupTime: 0.04,
+    staminaCost: 0,
+    range: 6.5,
+    damage: 0,
+    canHoldRepeat: true,
+    animName: 'HAMMERING',
+    sfx: 'build',
+  },
+  carry: {
+    id: 'carry',
+    name: 'Basket',
+    cooldown: 0.30,
+    windupTime: 0.08,
+    staminaCost: 0,
+    range: 2.5,
+    damage: 0,
+    canHoldRepeat: false,
+    animName: 'DOING',
+    sfx: 'none',
+  },
+};
+
+export const CROP_TYPES = [
+  'wheat',
+  'carrot',
+  'potato',
+  'pumpkin',
+  'cabbage',
+  'cauliflower',
+  'kale',
+  'parsnip',
+  'radish',
+  'beetroot',
+  'sunflower',
+] as const;
+
+export type CropType = (typeof CROP_TYPES)[number];
+
+export const ITEM_DEFS: Record<string, ItemDef> = {
+  // Core resources
+  wood: { id: 'wood', name: 'Wood', category: 'material', maxStack: 64, icon: '/assets/crops/wood.png', sellPrice: 2 },
+  stone: { id: 'stone', name: 'Stone', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 2 },
+  coal: { id: 'coal', name: 'Coal', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 4 },
+  iron_ore: { id: 'iron_ore', name: 'Iron Ore', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 6 },
+  gold_ore: { id: 'gold_ore', name: 'Gold Ore', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 12 },
+  iron_ingot: { id: 'iron_ingot', name: 'Iron Ingot', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 10 },
+  gold_ingot: { id: 'gold_ingot', name: 'Gold Ingot', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 20 },
+  crystal_shard: { id: 'crystal_shard', name: 'Crystal Shard', category: 'material', maxStack: 64, icon: '/assets/ui/indicator.png', sellPrice: 25 },
+  sapling: { id: 'sapling', name: 'Tree Sapling', category: 'seed', maxStack: 32, icon: '/assets/ui/plant.png', sellPrice: 3 },
+  wool: { id: 'wool', name: 'Wool', category: 'material', maxStack: 64, icon: '/assets/ui/basket.png', sellPrice: 5 },
+  leather: { id: 'leather', name: 'Leather', category: 'material', maxStack: 64, icon: '/assets/ui/basket.png', sellPrice: 5 },
+  feather: { id: 'feather', name: 'Feather', category: 'material', maxStack: 64, icon: '/assets/ui/basket.png', sellPrice: 3 },
+  bone: { id: 'bone', name: 'Bone', category: 'material', maxStack: 64, icon: '/assets/crops/rock.png', sellPrice: 4 },
+  coin: { id: 'coin', name: 'Gold Coin', category: 'misc', maxStack: 999, icon: '/assets/ui/happiness_04.png', sellPrice: 1 },
+
+  // Food & animal products
+  egg: { id: 'egg', name: 'Egg', category: 'food', maxStack: 16, icon: '/assets/crops/egg.png', hunger: 12, heal: 4, sellPrice: 4 },
+  milk: { id: 'milk', name: 'Milk', category: 'food', maxStack: 16, icon: '/assets/crops/milk.png', hunger: 18, heal: 10, stamina: 25, sellPrice: 6 },
+  fish: { id: 'fish', name: 'Fresh Fish', category: 'food', maxStack: 16, icon: '/assets/crops/fish.png', hunger: 20, heal: 8, sellPrice: 8 },
+  raw_meat: { id: 'raw_meat', name: 'Raw Meat', category: 'food', maxStack: 16, icon: '/assets/crops/egg.png', hunger: 14, heal: 5, sellPrice: 5 },
+  cooked_meat: { id: 'cooked_meat', name: 'Cooked Meat', category: 'food', maxStack: 16, icon: '/assets/crops/fish.png', hunger: 40, heal: 22, stamina: 20, sellPrice: 12 },
+  grilled_fish: { id: 'grilled_fish', name: 'Grilled Fish', category: 'food', maxStack: 16, icon: '/assets/crops/fish.png', hunger: 36, heal: 18, speedBuffSec: 20, sellPrice: 15 },
+  bread: { id: 'bread', name: 'Fresh Bread', category: 'food', maxStack: 16, icon: '/assets/crops/wheat_05.png', hunger: 32, heal: 14, stamina: 30, sellPrice: 10 },
+  pumpkin_soup: { id: 'pumpkin_soup', name: 'Pumpkin Soup', category: 'food', maxStack: 16, icon: '/assets/crops/pumpkin_05.png', hunger: 50, heal: 35, hasteBuffSec: 35, sellPrice: 22 },
+  carrot_stew: { id: 'carrot_stew', name: 'Carrot Stew', category: 'food', maxStack: 16, icon: '/assets/crops/carrot_05.png', hunger: 42, heal: 25, speedBuffSec: 35, sellPrice: 18 },
+  healing_potion: { id: 'healing_potion', name: 'Crystal Tonic', category: 'food', maxStack: 8, icon: '/assets/ui/expression_love.png', heal: 65, stamina: 50, sellPrice: 35 },
+
+  // Seeds
+  seeds_wheat: { id: 'seeds_wheat', name: 'Wheat Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'wheat', sellPrice: 2 },
+  seeds_carrot: { id: 'seeds_carrot', name: 'Carrot Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'carrot', sellPrice: 3 },
+  seeds_potato: { id: 'seeds_potato', name: 'Potato Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'potato', sellPrice: 3 },
+  seeds_pumpkin: { id: 'seeds_pumpkin', name: 'Pumpkin Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'pumpkin', sellPrice: 5 },
+  seeds_sunflower: { id: 'seeds_sunflower', name: 'Sunflower Seeds', category: 'seed', maxStack: 64, icon: '/assets/ui/plant.png', cropId: 'sunflower', sellPrice: 4 },
+
+  // Harvested crops (all 11)
+  wheat: { id: 'wheat', name: 'Wheat', category: 'crop', maxStack: 64, icon: '/assets/crops/wheat_05.png', hunger: 8, sellPrice: 4 },
+  carrot: { id: 'carrot', name: 'Carrot', category: 'crop', maxStack: 64, icon: '/assets/crops/carrot_05.png', hunger: 14, heal: 5, sellPrice: 5 },
+  potato: { id: 'potato', name: 'Potato', category: 'crop', maxStack: 64, icon: '/assets/crops/potato_05.png', hunger: 15, heal: 4, sellPrice: 5 },
+  pumpkin: { id: 'pumpkin', name: 'Pumpkin', category: 'crop', maxStack: 64, icon: '/assets/crops/pumpkin_05.png', hunger: 22, heal: 8, sellPrice: 9 },
+  cabbage: { id: 'cabbage', name: 'Cabbage', category: 'crop', maxStack: 64, icon: '/assets/crops/cabbage_04.png', hunger: 16, heal: 6, sellPrice: 6 },
+  cauliflower: { id: 'cauliflower', name: 'Cauliflower', category: 'crop', maxStack: 64, icon: '/assets/crops/cauliflower_05.png', hunger: 18, heal: 7, sellPrice: 7 },
+  kale: { id: 'kale', name: 'Kale', category: 'crop', maxStack: 64, icon: '/assets/crops/wheat_05.png', hunger: 12, heal: 6, sellPrice: 5 },
+  parsnip: { id: 'parsnip', name: 'Parsnip', category: 'crop', maxStack: 64, icon: '/assets/crops/parsnip_05.png', hunger: 14, heal: 5, sellPrice: 5 },
+  radish: { id: 'radish', name: 'Radish', category: 'crop', maxStack: 64, icon: '/assets/crops/radish_05.png', hunger: 12, heal: 4, sellPrice: 5 },
+  beetroot: { id: 'beetroot', name: 'Beetroot', category: 'crop', maxStack: 64, icon: '/assets/crops/beetroot_03.png', hunger: 14, heal: 5, sellPrice: 6 },
+  sunflower: { id: 'sunflower', name: 'Sunflower', category: 'crop', maxStack: 64, icon: '/assets/crops/wheat_05.png', hunger: 10, heal: 10, sellPrice: 8 },
+
+  // Placeable key stations/blocks
+  workbench: { id: 'workbench', name: 'Workbench', category: 'block', maxStack: 16, icon: '/assets/ui/hammer.png', blockType: 'workbench' },
+  furnace: { id: 'furnace', name: 'Furnace', category: 'block', maxStack: 16, icon: '/assets/crops/rock.png', blockType: 'furnace' },
+  chest: { id: 'chest', name: 'Chest', category: 'block', maxStack: 16, icon: '/assets/ui/basket.png', blockType: 'chest' },
+  bed: { id: 'bed', name: 'Bed', category: 'block', maxStack: 8, icon: '/assets/ui/expression_love.png', blockType: 'bed' },
+  campfire: { id: 'campfire', name: 'Campfire', category: 'block', maxStack: 16, icon: '/assets/crops/wood.png', blockType: 'campfire' },
+  torch: { id: 'torch', name: 'Torch', category: 'block', maxStack: 64, icon: '/assets/ui/indicator.png', blockType: 'torch' },
+  fence: { id: 'fence', name: 'Fence', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'fence' },
+  fence_gate_closed: { id: 'fence_gate_closed', name: 'Fence Gate', category: 'block', maxStack: 32, icon: '/assets/crops/wood.png', blockType: 'fence_gate_closed' },
+  bridge: { id: 'bridge', name: 'Wood Bridge', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'bridge' },
+  door_closed: { id: 'door_closed', name: 'Door', category: 'block', maxStack: 32, icon: '/assets/crops/wood.png', blockType: 'door_closed' },
+  wood_wall: { id: 'wood_wall', name: 'Wood Wall', category: 'block', maxStack: 64, icon: '/assets/crops/wood.png', blockType: 'wood_wall' },
+  stone_wall: { id: 'stone_wall', name: 'Stone Wall', category: 'block', maxStack: 64, icon: '/assets/crops/rock.png', blockType: 'stone_wall' },
+  lantern: { id: 'lantern', name: 'Lantern', category: 'block', maxStack: 32, icon: '/assets/ui/indicator.png', blockType: 'lantern' },
+  anvil: { id: 'anvil', name: 'Anvil', category: 'block', maxStack: 8, icon: '/assets/crops/rock.png', blockType: 'anvil' },
+  signpost: { id: 'signpost', name: 'Signpost', category: 'block', maxStack: 16, icon: '/assets/crops/wood.png', blockType: 'signpost' },
+
+  // Upgraded tools (tier bonuses tracked by highest owned / equipped)
+  stone_pickaxe: { id: 'stone_pickaxe', name: 'Stone Pickaxe', category: 'tool', maxStack: 1, icon: '/assets/ui/pickaxe.png', sellPrice: 12 },
+  iron_sword: { id: 'iron_sword', name: 'Iron Sword', category: 'weapon', maxStack: 1, icon: '/assets/ui/sword.png', sellPrice: 28 },
+  iron_axe: { id: 'iron_axe', name: 'Iron Axe', category: 'tool', maxStack: 1, icon: '/assets/ui/axe.png', sellPrice: 24 },
+  gold_pickaxe: { id: 'gold_pickaxe', name: 'Gold Pickaxe', category: 'tool', maxStack: 1, icon: '/assets/ui/pickaxe.png', sellPrice: 45 },
+};
+
+export interface CraftRecipe {
+  id: string;
+  category: 'tools' | 'survival' | 'building';
+  outputId: string;
+  outputCount: number;
+  ingredients: Array<{ itemId: string; count: number }>;
+  station?: 'workbench' | 'furnace' | 'campfire' | 'anvil';
+  label?: string;
+}
+
+export const CRAFT_RECIPES: CraftRecipe[] = [
+  // Tools & Gear
+  { id: 'r_stone_pick', category: 'tools', outputId: 'stone_pickaxe', outputCount: 1, ingredients: [{ itemId: 'wood', count: 3 }, { itemId: 'stone', count: 4 }], station: 'workbench' },
+  { id: 'r_iron_ingot', category: 'tools', outputId: 'iron_ingot', outputCount: 1, ingredients: [{ itemId: 'iron_ore', count: 1 }, { itemId: 'coal', count: 1 }], station: 'furnace' },
+  { id: 'r_gold_ingot', category: 'tools', outputId: 'gold_ingot', outputCount: 1, ingredients: [{ itemId: 'gold_ore', count: 1 }, { itemId: 'coal', count: 1 }], station: 'furnace' },
+  { id: 'r_iron_sword', category: 'tools', outputId: 'iron_sword', outputCount: 1, ingredients: [{ itemId: 'wood', count: 2 }, { itemId: 'iron_ingot', count: 3 }], station: 'workbench' },
+  { id: 'r_iron_axe', category: 'tools', outputId: 'iron_axe', outputCount: 1, ingredients: [{ itemId: 'wood', count: 2 }, { itemId: 'iron_ingot', count: 3 }], station: 'workbench' },
+  { id: 'r_gold_pick', category: 'tools', outputId: 'gold_pickaxe', outputCount: 1, ingredients: [{ itemId: 'wood', count: 2 }, { itemId: 'gold_ingot', count: 3 }], station: 'workbench' },
+
+  // Survival & Food
+  { id: 'r_campfire', category: 'survival', outputId: 'campfire', outputCount: 1, ingredients: [{ itemId: 'wood', count: 4 }, { itemId: 'stone', count: 2 }] },
+  { id: 'r_torch', category: 'survival', outputId: 'torch', outputCount: 4, ingredients: [{ itemId: 'wood', count: 1 }, { itemId: 'coal', count: 1 }] },
+  { id: 'r_bread', category: 'survival', outputId: 'bread', outputCount: 1, ingredients: [{ itemId: 'wheat', count: 3 }] },
+  { id: 'r_cooked_meat', category: 'survival', outputId: 'cooked_meat', outputCount: 1, ingredients: [{ itemId: 'raw_meat', count: 1 }], station: 'campfire' },
+  { id: 'r_grilled_fish', category: 'survival', outputId: 'grilled_fish', outputCount: 1, ingredients: [{ itemId: 'fish', count: 1 }], station: 'campfire' },
+  { id: 'r_pumpkin_soup', category: 'survival', outputId: 'pumpkin_soup', outputCount: 1, ingredients: [{ itemId: 'pumpkin', count: 1 }, { itemId: 'milk', count: 1 }] },
+  { id: 'r_carrot_stew', category: 'survival', outputId: 'carrot_stew', outputCount: 1, ingredients: [{ itemId: 'carrot', count: 2 }, { itemId: 'potato', count: 1 }] },
+  { id: 'r_tonic', category: 'survival', outputId: 'healing_potion', outputCount: 1, ingredients: [{ itemId: 'crystal_shard', count: 1 }, { itemId: 'sunflower', count: 1 }] },
+
+  // Shelter & Base
+  { id: 'r_workbench', category: 'building', outputId: 'workbench', outputCount: 1, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_furnace', category: 'building', outputId: 'furnace', outputCount: 1, ingredients: [{ itemId: 'stone', count: 8 }] },
+  { id: 'r_chest', category: 'building', outputId: 'chest', outputCount: 1, ingredients: [{ itemId: 'wood', count: 6 }] },
+  { id: 'r_bed', category: 'building', outputId: 'bed', outputCount: 1, ingredients: [{ itemId: 'wood', count: 4 }, { itemId: 'wool', count: 3 }] },
+  { id: 'r_fence', category: 'building', outputId: 'fence', outputCount: 4, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_fence_gate', category: 'building', outputId: 'fence_gate_closed', outputCount: 1, ingredients: [{ itemId: 'wood', count: 3 }] },
+  { id: 'r_door', category: 'building', outputId: 'door_closed', outputCount: 1, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_bridge', category: 'building', outputId: 'bridge', outputCount: 4, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_wood_wall', category: 'building', outputId: 'wood_wall', outputCount: 4, ingredients: [{ itemId: 'wood', count: 4 }] },
+  { id: 'r_stone_wall', category: 'building', outputId: 'stone_wall', outputCount: 4, ingredients: [{ itemId: 'stone', count: 4 }] },
+  { id: 'r_lantern', category: 'building', outputId: 'lantern', outputCount: 1, ingredients: [{ itemId: 'wood', count: 2 }, { itemId: 'iron_ingot', count: 1 }] },
+  { id: 'r_anvil', category: 'building', outputId: 'anvil', outputCount: 1, ingredients: [{ itemId: 'iron_ingot', count: 4 }] },
+  { id: 'r_signpost', category: 'building', outputId: 'signpost', outputCount: 1, ingredients: [{ itemId: 'wood', count: 2 }] },
+];
+
+export interface BarterTrade {
+  id: string;
+  giveItem: string;
+  giveCount: number;
+  getItem: string;
+  getCount: number;
+}
+
+export const NPC_TRADES: Record<string, BarterTrade[]> = {
+  merchant: [
+    { id: 't_wood_coin', giveItem: 'wood', giveCount: 8, getItem: 'coin', getCount: 10 },
+    { id: 't_wheat_coin', giveItem: 'wheat', giveCount: 4, getItem: 'coin', getCount: 12 },
+    { id: 't_coin_seeds', giveItem: 'coin', giveCount: 6, getItem: 'seeds_pumpkin', getCount: 3 },
+    { id: 't_coin_tonic', giveItem: 'coin', giveCount: 20, getItem: 'healing_potion', getCount: 1 },
+  ],
+  farmer: [
+    { id: 't_carrot_coin', giveItem: 'carrot', giveCount: 3, getItem: 'coin', getCount: 9 },
+    { id: 't_coin_wheat_s', giveItem: 'coin', giveCount: 4, getItem: 'seeds_wheat', getCount: 4 },
+    { id: 't_coin_carrot_s', giveItem: 'coin', giveCount: 5, getItem: 'seeds_carrot', getCount: 3 },
+    { id: 't_coin_sunflower_s', giveItem: 'coin', giveCount: 8, getItem: 'seeds_sunflower', getCount: 2 },
+  ],
+  blacksmith: [
+    { id: 't_iron_coin', giveItem: 'iron_ore', giveCount: 3, getItem: 'coin', getCount: 12 },
+    { id: 't_coin_iron_ingot', giveItem: 'coin', giveCount: 10, getItem: 'iron_ingot', getCount: 2 },
+    { id: 't_coin_iron_sword', giveItem: 'coin', giveCount: 25, getItem: 'iron_sword', getCount: 1 },
+    { id: 't_coin_lantern', giveItem: 'coin', giveCount: 12, getItem: 'lantern', getCount: 1 },
+  ],
+  fisher: [
+    { id: 't_fish_coin', giveItem: 'fish', giveCount: 2, getItem: 'coin', getCount: 12 },
+    { id: 't_coin_grilled', giveItem: 'coin', giveCount: 10, getItem: 'grilled_fish', getCount: 2 },
+  ],
+  default: [
+    { id: 't_stone_coin', giveItem: 'stone', giveCount: 6, getItem: 'coin', getCount: 8 },
+    { id: 't_coin_bread', giveItem: 'coin', giveCount: 8, getItem: 'bread', getCount: 2 },
+  ],
+};
+
+export interface QuestDef {
+  id: string;
+  title: string;
+  goal: number;
+  rewardItem: string;
+  rewardCount: number;
+}
+
+export const STARTER_QUESTS: QuestDef[] = [
+  { id: 'q_chop_tree', title: 'Chop a Tree', goal: 1, rewardItem: 'coin', rewardCount: 10 },
+  { id: 'q_mine_block', title: 'Mine 3 Stone/Blocks', goal: 3, rewardItem: 'coal', rewardCount: 4 },
+  { id: 'q_craft_item', title: 'Craft an Item', goal: 1, rewardItem: 'bread', rewardCount: 2 },
+  { id: 'q_plant_crop', title: 'Plant & Harvest a Crop', goal: 1, rewardItem: 'seeds_pumpkin', rewardCount: 3 },
+  { id: 'q_catch_fish', title: 'Catch a Fish', goal: 1, rewardItem: 'coin', rewardCount: 15 },
+  { id: 'q_build_block', title: 'Place 5 Building Blocks', goal: 5, rewardItem: 'torch', rewardCount: 4 },
+  { id: 'q_talk_npc', title: 'Talk to a Villager', goal: 1, rewardItem: 'seeds_carrot', rewardCount: 3 },
+];

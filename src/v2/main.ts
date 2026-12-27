@@ -5,7 +5,10 @@ import { AssetManagerV2 } from './assets';
 import { BLOCK_DEFS, PLAYER_HOTBAR_BLOCKS } from './blocks';
 import { EntityManagerV2 } from './entities';
 import { generateProceduralHouse } from './houses';
+import { InventoryManager, SaveStateV2 } from './inventory';
+import { CRAFT_RECIPES, CropType, ITEM_DEFS, NPC_TRADES, STARTER_QUESTS, TOOL_DEFS } from './items';
 import { CameraState, HEIGHT_STEP, HoverState, RendererV2, TILE_SIZE, WeatherType } from './renderer';
+import { WorldSystemsV2 } from './systems';
 import { BlockType, DebugViewOptions } from './types';
 import { WorldV2 } from './world';
 
@@ -32,9 +35,10 @@ async function bootstrapV2(): Promise<void> {
   const world = new WorldV2('minecraft-ridge-valley', false);
   world.ensureChunksAround(18, 12, 3);
   const entities = new EntityManagerV2(world);
+  const inventory = new InventoryManager();
+  const systems = new WorldSystemsV2();
   const mainMenu = new MainMenuUI();
 
-  // Show the live V2 single-player world right behind the loading screen & main menu
   mainMenu.showMenu({ world, entities });
 
   if (loadingBar) loadingBar.style.width = '55%';
@@ -47,6 +51,50 @@ async function bootstrapV2(): Promise<void> {
   const renderer = new RendererV2(canvas);
   const audio = GameAudio;
 
+  // Hook GameAudio & real drops into EntityManagerV2
+  entities.onFootstep = (surf) => audio.playFootstep(surf);
+  entities.onPlayerHurt = () => {
+    audio.playHurt();
+    inventory.spawnText('HURT!', entities.player.x, entities.player.y - 0.5, entities.player.z, '#f87171');
+  };
+  entities.onShieldBlock = () => {
+    audio.playShieldBlock();
+    inventory.spawnText('BLOCKED', entities.player.x, entities.player.y - 0.5, entities.player.z, '#93c5fd');
+  };
+  entities.onFishBite = () => {
+    audio.playBite();
+    inventory.spawnText('BITE!', entities.player.x, entities.player.y - 0.7, entities.player.z, '#facc15');
+  };
+  entities.onFishCaught = (x, y, z) => {
+    audio.playCatch();
+    inventory.spawnDrop('fish', 1, x, y, z);
+    const q = inventory.advanceQuest('q_catch_fish', 1);
+    if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+  };
+  entities.onEnemyKilled = (en, z) => {
+    audio.playEnemyDeath();
+    inventory.spawnDrop('coin', 3 + Math.floor(Math.random() * 4), en.x, en.y, z);
+    if (en.type === 'skeleton') inventory.spawnDrop('bone', 1 + Math.floor(Math.random() * 2), en.x, en.y, z);
+  };
+  entities.onAnimalHunted = (species, x, y, z) => {
+    inventory.spawnDrop('raw_meat', 1 + (species === 'cow' || species === 'pig' ? 1 : 0), x, y, z);
+    if (species === 'sheep') inventory.spawnDrop('wool', 2, x, y, z);
+    if (species === 'cow') inventory.spawnDrop('leather', 1, x, y, z);
+    if (species === 'chicken' || species === 'duck') {
+      inventory.spawnDrop('feather', 2, x, y, z);
+      inventory.spawnDrop('egg', 1, x, y, z);
+    }
+  };
+  entities.onPlayerDied = () => {
+    audio.playHurt();
+    document.getElementById('modal-gameover')?.classList.remove('hidden');
+  };
+  entities.onInteractNpc = (npc) => {
+    openDialogueModal(npc.customTitle || 'Villager', npc.role || 'villager');
+    const q = inventory.advanceQuest('q_talk_npc', 1);
+    if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+  };
+
   const cam: CameraState = {
     x: entities.player.x * TILE_SIZE,
     y: entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP,
@@ -57,9 +105,18 @@ async function bootstrapV2(): Promise<void> {
   let isPaused = false;
   let selectedBlock: BlockType = 'grass';
   let buildCategory: 'all' | 'houses' | 'farms' | 'stations' | 'blocks' = 'all';
+  let craftCategory: 'tools' | 'survival' | 'building' = 'tools';
+  let activeChestKey = '0,0,0';
   let hover: HoverState | null = null;
   let mouseX = window.innerWidth / 2;
   let mouseY = window.innerHeight / 2;
+  let isMouseDown = false;
+  let lastWeather: WeatherType = 'clear';
+  let emoteIdx = 0;
+  let interactCooldown = 0;
+
+  // Host-side per-peer rate limiting
+  const peerRateLimits = new Map<string, number>();
 
   // Multiplayer NetworkClient
   let netClient: NetworkClient | null = null;
@@ -79,6 +136,268 @@ async function bootstrapV2(): Promise<void> {
     showCollision: false,
   };
 
+  // --- Toast Helper ---
+  let toastContainer = document.getElementById('v2-toast-container');
+  if (!toastContainer) {
+    toastContainer = document.createElement('div');
+    toastContainer.id = 'v2-toast-container';
+    toastContainer.style.cssText = 'position:fixed;bottom:92px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:9999;pointer-events:none;align-items:center;';
+    document.body.appendChild(toastContainer);
+  }
+  function showToast(msg: string, ms = 2600): void {
+    const el = document.createElement('div');
+    el.textContent = msg;
+    el.style.cssText = 'background:rgba(15,23,42,0.9);color:#fde68a;border:1.5px solid #b45309;padding:5px 14px;border-radius:16px;font:600 12px Outfit,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.35);transition:opacity 0.25s;';
+    toastContainer!.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      setTimeout(() => el.remove(), 260);
+    }, ms);
+  }
+
+  function syncPlayerResourceMirror(): void {
+    entities.player.wood = inventory.countItem('wood');
+    entities.player.stone = inventory.countItem('stone');
+    entities.player.food =
+      inventory.countItem('bread') +
+      inventory.countItem('fish') +
+      inventory.countItem('cooked_meat') +
+      inventory.countItem('grilled_fish') +
+      inventory.countItem('carrot') +
+      inventory.countItem('potato');
+  }
+
+  // --- Dynamic Chat Bar (Enter / /) ---
+  const chatWrap = document.createElement('div');
+  chatWrap.id = 'v2-chat-wrap';
+  chatWrap.style.cssText = 'position:fixed;bottom:98px;left:14px;width:280px;display:flex;flex-direction:column;gap:4px;z-index:50;pointer-events:none;';
+  const chatLog = document.createElement('div');
+  chatLog.style.cssText = 'display:flex;flex-direction:column;gap:3px;max-height:130px;overflow:hidden;';
+  const chatInput = document.createElement('input');
+  chatInput.type = 'text';
+  chatInput.placeholder = 'Press Enter to chat (/help)...';
+  chatInput.className = 'hidden';
+  chatInput.style.cssText = 'pointer-events:auto;background:rgba(15,23,42,0.88);color:#fff;border:1px solid #38bdf8;border-radius:8px;padding:6px 10px;font:500 12px Outfit,sans-serif;outline:none;';
+  chatWrap.appendChild(chatLog);
+  chatWrap.appendChild(chatInput);
+  document.body.appendChild(chatWrap);
+
+  function addChatLine(author: string, text: string, color = '#e2e8f0'): void {
+    const line = document.createElement('div');
+    line.style.cssText = `background:rgba(15,23,42,0.72);color:${color};padding:3px 8px;border-radius:6px;font:500 11.5px Outfit,sans-serif;`;
+    line.textContent = `${author}: ${text}`;
+    chatLog.appendChild(line);
+    while (chatLog.children.length > 6) chatLog.firstChild?.remove();
+    setTimeout(() => line.remove(), 12000);
+  }
+
+  chatInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      chatInput.classList.add('hidden');
+      chatInput.value = '';
+      chatInput.blur();
+      return;
+    }
+    if (e.key === 'Enter') {
+      const text = chatInput.value.trim();
+      chatInput.value = '';
+      chatInput.classList.add('hidden');
+      chatInput.blur();
+      if (!text) return;
+      if (text.startsWith('/')) {
+        handleSlashCommand(text);
+        return;
+      }
+      addChatLine(entities.player.name, text, '#fde68a');
+      systems.addBubble('local', 'chat', text, 4.0);
+      netClient?.sendAction({ type: 'chat', author: entities.player.name, text });
+    }
+  });
+
+  function handleSlashCommand(raw: string): void {
+    const [cmd, arg] = raw.slice(1).split(' ');
+    if (cmd === 'help') {
+      addChatLine('System', 'Commands: /help, /unstuck, /time [hour], /mode', '#93c5fd');
+    } else if (cmd === 'unstuck') {
+      const moved = entities.ensurePlayerNotStuck(world);
+      showToast(moved ? 'Relocated to a safe walkable tile!' : 'You are already on a safe tile.');
+    } else if (cmd === 'time' && arg) {
+      const hr = Math.max(0, Math.min(23, Number(arg) || 8));
+      gameMinutes = hr * 60;
+      showToast(`Time set to ${String(hr).padStart(2, '0')}:00`);
+    } else if (cmd === 'mode') {
+      inventory.creativeMode = !inventory.creativeMode;
+      showToast(`Mode: ${inventory.creativeMode ? 'Creative (Free Build)' : 'Survival'}`);
+    } else {
+      addChatLine('System', `Unknown command: /${cmd}`, '#fca5a5');
+    }
+  }
+
+  // --- Mobile Touch Controls (toggled by btn-toggle-mobile-controls) ---
+  const mobileWrap = document.createElement('div');
+  mobileWrap.id = 'v2-mobile-controls';
+  mobileWrap.className = 'hidden';
+  mobileWrap.style.cssText = 'position:fixed;bottom:108px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:45;';
+  mobileWrap.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(3,44px);gap:4px;pointer-events:auto;">
+      <div></div><button data-mv="w" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">▲</button><div></div>
+      <button data-mv="a" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">◀</button>
+      <button data-mv="s" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">▼</button>
+      <button data-mv="d" style="height:44px;border-radius:10px;background:rgba(15,23,42,0.68);color:#fff;border:1px solid rgba(255,255,255,0.3);font-size:16px;">▶</button>
+    </div>
+    <div style="display:flex;gap:8px;pointer-events:auto;">
+      <button id="mob-btn-e" style="width:52px;height:52px;border-radius:26px;background:rgba(180,83,9,0.85);color:#fff;border:2px solid #fde68a;font-weight:700;">E</button>
+      <button id="mob-btn-jump" style="width:52px;height:52px;border-radius:26px;background:rgba(37,99,235,0.85);color:#fff;border:2px solid #93c5fd;font-weight:700;">JMP</button>
+    </div>
+  `;
+  document.body.appendChild(mobileWrap);
+  mobileWrap.querySelectorAll<HTMLButtonElement>('[data-mv]').forEach((btn) => {
+    const key = btn.dataset.mv!;
+    const down = (ev: Event) => { ev.preventDefault(); keys.add(key); };
+    const up = (ev: Event) => { ev.preventDefault(); keys.delete(key); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointerleave', up);
+  });
+  document.getElementById('mob-btn-e')?.addEventListener('click', () => handleInteract());
+  document.getElementById('mob-btn-jump')?.addEventListener('click', () => entities.playerEntity.jump());
+
+  // --- Inject Extra Pause Controls (Unstuck, Creative/Survival Mode, Volume Sliders) ---
+  const pauseBody = document.querySelector('.pause-body');
+  if (pauseBody && !document.getElementById('v2-pause-extras')) {
+    const vols = audio.getVolumes();
+    const extras = document.createElement('div');
+    extras.id = 'v2-pause-extras';
+    extras.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid rgba(120,53,15,0.25);display:flex;flex-direction:column;gap:8px;';
+    extras.innerHTML = `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-unstuck-player" class="btn-secondary-action" type="button">Unstuck to Safe Tile</button>
+        <button id="btn-toggle-mode" class="btn-secondary-action" type="button">Mode: Survival</button>
+        <button id="btn-export-save" class="btn-secondary-action" type="button">Export JSON</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:12px;font-weight:600;color:#451a03;">
+        <label>Master <input id="vol-master" type="range" min="0" max="1" step="0.05" value="${vols.master}" style="width:100%;" /></label>
+        <label>Music <input id="vol-music" type="range" min="0" max="1" step="0.05" value="${vols.music}" style="width:100%;" /></label>
+        <label>SFX <input id="vol-sfx" type="range" min="0" max="1" step="0.05" value="${vols.sfx}" style="width:100%;" /></label>
+        <label>Ambience <input id="vol-ambience" type="range" min="0" max="1" step="0.05" value="${vols.ambience}" style="width:100%;" /></label>
+      </div>
+    `;
+    pauseBody.appendChild(extras);
+    document.getElementById('btn-unstuck-player')?.addEventListener('click', () => {
+      entities.respawnPlayer(world, { x: 18, y: 12, z: 3 });
+      cam.x = entities.player.x * TILE_SIZE;
+      cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
+      togglePause(false);
+      showToast('Returned to safe ground!');
+    });
+    const modeBtn = document.getElementById('btn-toggle-mode');
+    modeBtn?.addEventListener('click', () => {
+      inventory.creativeMode = !inventory.creativeMode;
+      modeBtn.textContent = `Mode: ${inventory.creativeMode ? 'Creative' : 'Survival'}`;
+      showToast(`Switched to ${inventory.creativeMode ? 'Creative' : 'Survival'} mode`);
+    });
+    document.getElementById('btn-export-save')?.addEventListener('click', () => {
+      const data = JSON.stringify(buildSaveState(), null, 2);
+      const blob = new Blob([data], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sunnyside-save-${world.seed}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported world save JSON!');
+    });
+    (['master', 'music', 'sfx', 'ambience'] as const).forEach((ch) => {
+      document.getElementById(`vol-${ch}`)?.addEventListener('input', (ev) => {
+        const val = Number((ev.target as HTMLInputElement).value);
+        audio.setVolumes({ [ch]: val });
+      });
+    });
+  }
+
+  // --- Save / Load ---
+  function buildSaveState(): SaveStateV2 {
+    const chestsObj: Record<string, any> = {};
+    for (const [k, slots] of inventory.chests.entries()) chestsObj[k] = slots;
+    const signsObj: Record<string, string> = {};
+    for (const [k, v] of inventory.signs.entries()) signsObj[k] = v;
+    return {
+      version: 2,
+      savedAt: Date.now(),
+      seed: world.seed,
+      gameMinutes,
+      weather,
+      creativeMode: inventory.creativeMode,
+      player: {
+        name: entities.player.name,
+        hairstyle: entities.player.hairstyle,
+        x: entities.player.x,
+        y: entities.player.y,
+        z: entities.player.z,
+        health: entities.player.health,
+        hunger: entities.player.hunger,
+        stamina: entities.player.stamina,
+        bedSpawn: inventory.bedSpawn,
+      },
+      bag: inventory.bag,
+      chests: chestsObj,
+      edits: world.blockMap.getPlayerEdits(),
+      removedProps: Array.from(world.removedProps),
+      quests: { ...inventory.quests },
+      crops: systems.exportCrops(),
+      signs: signsObj,
+    };
+  }
+
+  function applySaveState(save: SaveStateV2): void {
+    world.regenerate(save.seed, false);
+    for (const pid of save.removedProps || []) world.removedProps.add(pid);
+    world.ensureChunksAround(Math.floor(save.player.x), Math.floor(save.player.y), 3);
+    for (const edit of save.edits || []) {
+      world.ensureChunksAround(edit.tx, edit.ty, 1);
+      if (edit.blockType === null) {
+        world.blockMap.removeBlock(edit.tx, edit.ty, edit.tz, 'player');
+      } else {
+        world.placeBlock(edit.blockType as BlockType, edit.tx, edit.ty, edit.tz, 'player', {
+          allowOverwrite: true,
+          skipSupportCheck: true,
+        });
+      }
+    }
+    entities.resetForWorld(world);
+    entities.playerEntity.position.x = save.player.x;
+    entities.playerEntity.position.y = save.player.y;
+    entities.playerEntity.health = save.player.health ?? 100;
+    entities.player.health = entities.playerEntity.health;
+    entities.player.hunger = save.player.hunger ?? 100;
+    entities.player.stamina = save.player.stamina ?? 100;
+    inventory.bag = Array.isArray(save.bag) ? save.bag.slice(0, 20) : inventory.bag;
+    while (inventory.bag.length < 20) inventory.bag.push(null);
+    inventory.chests.clear();
+    if (save.chests) {
+      for (const [k, slots] of Object.entries(save.chests)) inventory.chests.set(k, slots);
+    }
+    inventory.bedSpawn = save.player.bedSpawn ?? null;
+    inventory.creativeMode = Boolean(save.creativeMode);
+    if (save.quests) inventory.quests = { ...save.quests };
+    if (Array.isArray(save.crops)) systems.importCrops(save.crops);
+    inventory.signs.clear();
+    if (save.signs) {
+      for (const [k, v] of Object.entries(save.signs)) inventory.signs.set(k, v);
+    }
+    gameMinutes = save.gameMinutes ?? gameMinutes;
+    weather = (save.weather as WeatherType) || 'clear';
+    entities.ensurePlayerNotStuck(world);
+    cam.x = entities.player.x * TILE_SIZE;
+    cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
+    syncPlayerResourceMirror();
+    renderInventoryModal();
+    renderObjectives();
+    showToast('World loaded!');
+  }
+
+  // --- Network Client ---
   async function startMultiplayer(inviteCode?: string, options?: { skipLobby?: boolean }): Promise<void> {
     if (netClient) return;
     const roomTag = document.getElementById('hud-room-code-tag');
@@ -87,6 +406,14 @@ async function bootstrapV2(): Promise<void> {
       roomTag.classList.remove('hidden');
       roomVal.textContent = 'CONNECTING...';
     }
+
+    const allowPeerAction = (peerId: string, minMs: number): boolean => {
+      const now = performance.now();
+      const prev = peerRateLimits.get(peerId) ?? 0;
+      if (now - prev < minMs) return false;
+      peerRateLimits.set(peerId, now);
+      return true;
+    };
 
     try {
       netClient = new NetworkClient({
@@ -127,6 +454,7 @@ async function bootstrapV2(): Promise<void> {
             world.regenerate(String(snap.seed), false);
             world.ensureChunksAround(18, 12, 3);
             entities.resetForWorld(world);
+            entities.ensurePlayerNotStuck(world);
             if (netClient?.isHost) {
               entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
             } else {
@@ -152,9 +480,9 @@ async function bootstrapV2(): Promise<void> {
                 skipSupportCheck: true,
               });
             } else if (netClient?.isHost) {
+              if (!allowPeerAction(`blk_${action.sessionId}`, 80)) return;
               const existing = world.blockMap.getBlock(action.tx, action.ty, action.tz);
               if (existing) {
-                // Conflict: Host's existing block wins; broadcast authoritative state to converge all peers
                 netClient.sendAction({
                   type: 'placeBlock',
                   blockType: existing.type,
@@ -169,14 +497,6 @@ async function bootstrapV2(): Promise<void> {
                   netClient.sendAction({
                     type: 'placeBlock',
                     blockType: action.blockType,
-                    tx: action.tx,
-                    ty: action.ty,
-                    tz: action.tz,
-                    authoritative: true,
-                  });
-                } else {
-                  netClient.sendAction({
-                    type: 'removeBlock',
                     tx: action.tx,
                     ty: action.ty,
                     tz: action.tz,
@@ -204,19 +524,17 @@ async function bootstrapV2(): Promise<void> {
               });
             }
           } else if (action.type === 'removeProp') {
-            const cx = Math.floor(action.tx / 16);
-            const cy = Math.floor(action.ty / 16);
-            const chunk = world.chunks.get(`${cx},${cy}`);
-            if (chunk) {
-              const ti = chunk.props.findIndex((pr) => pr.x === action.tx && pr.y === action.ty);
-              if (ti >= 0) chunk.props.splice(ti, 1);
+            if (action.propId) {
+              world.removeProp(action.propId, true);
+            } else {
+              const found = world.getPropsInBounds(action.tx, action.tx, action.ty, action.ty)[0];
+              if (found) world.removeProp(found.id, true);
             }
           } else if (action.type === 'worldSync' && Array.isArray(action.edits)) {
-            if (typeof action.gameMinutes === 'number') {
-              gameMinutes = action.gameMinutes;
-            }
-            if (action.weather) {
-              weather = action.weather as WeatherType;
+            if (typeof action.gameMinutes === 'number') gameMinutes = action.gameMinutes;
+            if (action.weather) weather = action.weather as WeatherType;
+            if (Array.isArray(action.removedProps)) {
+              for (const pid of action.removedProps) world.removeProp(pid, true);
             }
             for (const edit of action.edits) {
               world.ensureChunksAround(edit.tx, edit.ty, 1);
@@ -229,54 +547,53 @@ async function bootstrapV2(): Promise<void> {
                 });
               }
             }
+            // Re-run spawn safety after Host edits finish applying!
+            entities.ensurePlayerNotStuck(world);
           } else if (action.type === 'requestWorldSync' && netClient?.isHost) {
-            const edits = world.blockMap.getPlayerEdits();
             netClient.sendAction(
               {
                 type: 'worldSync',
-                edits,
+                edits: world.blockMap.getPlayerEdits(),
+                removedProps: Array.from(world.removedProps),
                 gameMinutes,
                 weather,
               },
               action.sessionId
             );
-            netClient.sendEntitiesSync({
-              ...entities.exportEntitiesSync(),
-              gameMinutes,
-              weather,
-            });
+            netClient.sendEntitiesSync({ ...entities.exportEntitiesSync(), gameMinutes, weather });
           } else if (action.type === 'attackAt' && netClient?.isHost) {
-            entities.damageNearbyEnemies(action.wx, action.wy, action.dmg ?? 18, action.ax, action.ay, action.sessionId, true);
+            if (!allowPeerAction(`atk_${action.sessionId}`, 200)) return;
+            entities.damageNearbyEnemies(action.wx, action.wy, action.dmg ?? 18, action.ax, action.ay, action.sessionId, true, world);
           } else if (action.type === 'playerAnim' && action.anim) {
             entities.triggerRemoteAction(action.sessionId, action.anim, action.x, action.y);
+          } else if (action.type === 'chat' && action.text) {
+            addChatLine(action.author || 'Player', action.text, '#38bdf8');
+            systems.addBubble(action.sessionId, 'chat', action.text, 4.0);
+          } else if (action.type === 'emote' && action.text) {
+            systems.addBubble(action.sessionId, 'chat', action.text, 2.8);
+          } else if (action.type === 'ping') {
+            systems.addPing(action.x, action.y, action.z ?? 1, action.author || 'Ping');
+            audio.playUiClick();
           }
         },
         onPeerJoin: (peerId) => {
           if (!netClient?.isHost) return;
-          const edits = world.blockMap.getPlayerEdits();
           netClient.sendAction(
             {
               type: 'worldSync',
-              edits,
+              edits: world.blockMap.getPlayerEdits(),
+              removedProps: Array.from(world.removedProps),
               gameMinutes,
               weather,
             },
             peerId
           );
-          netClient.sendEntitiesSync({
-            ...entities.exportEntitiesSync(),
-            gameMinutes,
-            weather,
-          });
+          netClient.sendEntitiesSync({ ...entities.exportEntitiesSync(), gameMinutes, weather });
         },
         onSyncEntities: (data) => {
           if (netClient?.isHost) return;
-          if (typeof data?.gameMinutes === 'number') {
-            gameMinutes = data.gameMinutes;
-          }
-          if (data?.weather) {
-            weather = data.weather as WeatherType;
-          }
+          if (typeof data?.gameMinutes === 'number') gameMinutes = data.gameMinutes;
+          if (data?.weather) weather = data.weather as WeatherType;
           entities.applyEntitiesSync(data, world, netClient?.interpolator);
         },
       });
@@ -307,7 +624,7 @@ async function bootstrapV2(): Promise<void> {
     if (netClient && roomCodeText) {
       roomTag.classList.remove('hidden');
       roomVal.textContent = `${roomCodeText} · ${playerCount}P`;
-      roomTag.title = 'Click to copy Room Code';
+      roomTag.title = 'Click to copy Invite Link';
     } else {
       roomTag.classList.add('hidden');
     }
@@ -315,11 +632,13 @@ async function bootstrapV2(): Promise<void> {
 
   document.getElementById('hud-room-code-tag')?.addEventListener('click', () => {
     if (roomCodeText) {
-      navigator.clipboard?.writeText(roomCodeText).catch(() => {});
+      const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(roomCodeText)}`;
+      navigator.clipboard?.writeText(url).catch(() => {});
+      showToast(`Copied invite link for room ${roomCodeText}!`);
     }
   });
 
-  // --- Original Game HUD Elements ---
+  // --- HUD Elements ---
   const hpFill = document.getElementById('hud-hp-fill');
   const hpVal = document.getElementById('hud-hp-val');
   const hungerFill = document.getElementById('hud-hunger-fill');
@@ -331,7 +650,13 @@ async function bootstrapV2(): Promise<void> {
   const hotbarContainer = document.getElementById('hotbar-slots-container');
   const buildPanel = document.getElementById('compact-build-panel');
   const buildGrid = document.getElementById('build-items-grid');
+  const objectivesPanel = document.getElementById('compact-objectives-panel');
+  const questListEl = document.getElementById('quest-list-items');
   const pauseModal = document.getElementById('modal-pause');
+  const invModal = document.getElementById('modal-inventory');
+  const dialogueModal = document.getElementById('modal-dialogue');
+  const chestModal = document.getElementById('modal-chest');
+  const gameoverModal = document.getElementById('modal-gameover');
 
   function updateSurvivalHud(): void {
     const p = entities.player;
@@ -343,7 +668,200 @@ async function bootstrapV2(): Promise<void> {
     if (staminaVal) staminaVal.textContent = `${Math.round(p.stamina)}/${p.maxStamina}`;
   }
 
-  // Hotbar (8 clean tool/build slots matching original game UI)
+  function renderObjectives(): void {
+    if (!questListEl) return;
+    questListEl.innerHTML = '';
+    for (const q of STARTER_QUESTS) {
+      const prog = inventory.quests[q.id] ?? 0;
+      const done = prog >= q.goal;
+      const row = document.createElement('div');
+      row.style.cssText = `display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-radius:6px;background:${done ? 'rgba(22,163,74,0.18)' : 'rgba(255,255,255,0.45)'};font-size:11px;font-weight:600;color:${done ? '#166534' : '#451a03'};margin-bottom:4px;`;
+      row.innerHTML = `<span>${done ? '✅' : '⬜'} ${q.title}</span><span>${prog}/${q.goal}</span>`;
+      questListEl.appendChild(row);
+    }
+  }
+
+  function renderInventoryModal(): void {
+    const bagGrid = document.getElementById('modal-inventory-grid');
+    const hotGrid = document.getElementById('modal-hotbar-grid');
+    const craftList = document.getElementById('craft-recipes-list');
+
+    if (bagGrid) {
+      bagGrid.innerHTML = '';
+      inventory.bag.forEach((slot, idx) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.style.cssText = 'position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:48px;height:48px;border-radius:6px;border:2px solid #a16207;background:rgba(255,251,235,0.85);cursor:pointer;';
+        if (slot) {
+          const def = ITEM_DEFS[slot.itemId];
+          el.title = `${def?.name ?? slot.itemId} ×${slot.count} (Click to use/eat)`;
+          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" style="width:24px;height:24px;image-rendering:pixelated;" /><span style="position:absolute;bottom:2px;right:4px;font:700 10px sans-serif;color:#451a03;">${slot.count}</span>`;
+          el.onclick = () => {
+            if (def?.category === 'food' && (def.hunger || def.heal)) {
+              inventory.removeItem(slot.itemId, 1);
+              entities.player.hunger = Math.min(100, entities.player.hunger + (def.hunger ?? 0));
+              entities.player.health = Math.min(100, entities.player.health + (def.heal ?? 0));
+              entities.playerEntity.health = entities.player.health;
+              entities.player.stamina = Math.min(100, entities.player.stamina + (def.stamina ?? 0));
+              audio.playEat();
+              showToast(`Ate ${def.name}`);
+              renderInventoryModal();
+            } else if (def?.blockType) {
+              selectedBlock = def.blockType;
+              entities.activeTool = 'hammer';
+              invModal?.classList.add('hidden');
+              renderHotbar();
+              showToast(`Selected ${def.name} to build`);
+            } else {
+              // Drop 1 on click? No, just log tip
+              showToast(`${def?.name ?? slot.itemId} (${slot.count})`);
+            }
+            syncPlayerResourceMirror();
+            void idx;
+          };
+        }
+        bagGrid.appendChild(el);
+      });
+    }
+
+    if (hotGrid) {
+      hotGrid.innerHTML = '';
+      hotbarTools.forEach((t) => {
+        const el = document.createElement('div');
+        el.style.cssText = 'display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:6px;border:1px solid #a16207;background:rgba(255,255,255,0.65);';
+        el.innerHTML = `<img src="${t.icon}" title="${t.name}" style="width:22px;height:22px;image-rendering:pixelated;" />`;
+        hotGrid.appendChild(el);
+      });
+    }
+
+    if (craftList) {
+      craftList.innerHTML = '';
+      CRAFT_RECIPES.filter((r) => r.category === craftCategory).forEach((r) => {
+        const out = ITEM_DEFS[r.outputId];
+        const canCraft =
+          inventory.creativeMode ||
+          r.ingredients.every((ing) => inventory.countItem(ing.itemId) >= ing.count);
+        const card = document.createElement('div');
+        card.style.cssText = `display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;border:1.5px solid ${canCraft ? '#15803d' : '#a8a29e'};background:${canCraft ? 'rgba(240,253,244,0.85)' : 'rgba(245,245,244,0.6)'};margin-bottom:6px;`;
+        const ingText = r.ingredients.map((i) => `${i.count} ${ITEM_DEFS[i.itemId]?.name ?? i.itemId}`).join(', ');
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;">
+            <img src="${out?.icon ?? '/assets/ui/hammer.png'}" style="width:24px;height:24px;image-rendering:pixelated;" />
+            <div>
+              <div style="font:700 12px Outfit,sans-serif;color:#1c1917;">${out?.name ?? r.outputId} ×${r.outputCount}</div>
+              <div style="font:500 10.5px Outfit,sans-serif;color:#57534e;">${ingText}${r.station ? ` · (${r.station})` : ''}</div>
+            </div>
+          </div>
+          <button type="button" ${canCraft ? '' : 'disabled'} style="padding:5px 10px;border-radius:6px;border:none;background:${canCraft ? '#16a34a' : '#a8a29e'};color:#fff;font:700 11px Outfit,sans-serif;cursor:${canCraft ? 'pointer' : 'not-allowed'};">Craft</button>
+        `;
+        card.querySelector('button')?.addEventListener('click', () => {
+          if (!canCraft) return;
+          for (const ing of r.ingredients) inventory.removeItem(ing.itemId, ing.count);
+          inventory.addItem(r.outputId, r.outputCount);
+          audio.playCraft();
+          const q = inventory.advanceQuest('q_craft_item', 1);
+          if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+          else showToast(`Crafted ${out?.name ?? r.outputId}!`);
+          syncPlayerResourceMirror();
+          renderInventoryModal();
+          renderObjectives();
+        });
+        craftList.appendChild(card);
+      });
+    }
+  }
+
+  function openDialogueModal(npcName: string, role: string): void {
+    if (!dialogueModal) return;
+    const titleEl = document.getElementById('dialogue-npc-name');
+    const textEl = document.getElementById('dialogue-npc-text');
+    const listEl = document.getElementById('barter-trade-list');
+    if (titleEl) titleEl.textContent = `${npcName} (${role})`;
+    if (textEl) {
+      textEl.textContent =
+        weather === 'storm'
+          ? '"Wild storm out there! Stay dry and watch for monsters after dusk."'
+          : `"Greetings, traveler! Need supplies for your adventures?"`;
+    }
+    if (listEl) {
+      listEl.innerHTML = '';
+      const trades = NPC_TRADES[role] ?? NPC_TRADES.default;
+      for (const tr of trades) {
+        const can = inventory.creativeMode || inventory.countItem(tr.giveItem) >= tr.giveCount;
+        const giveDef = ITEM_DEFS[tr.giveItem];
+        const getDef = ITEM_DEFS[tr.getItem];
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:8px;background:rgba(255,251,235,0.85);border:1px solid #b45309;margin-bottom:6px;';
+        row.innerHTML = `
+          <span style="font:600 12px Outfit,sans-serif;color:#451a03;">Give ${tr.giveCount} ${giveDef?.name ?? tr.giveItem} → Get ${tr.getCount} ${getDef?.name ?? tr.getItem}</span>
+          <button type="button" ${can ? '' : 'disabled'} style="padding:4px 10px;border-radius:6px;border:none;background:${can ? '#d97706' : '#a8a29e'};color:#fff;font:700 11px Outfit,sans-serif;cursor:${can ? 'pointer' : 'not-allowed'};">Trade</button>
+        `;
+        row.querySelector('button')?.addEventListener('click', () => {
+          if (!inventory.removeItem(tr.giveItem, tr.giveCount)) return;
+          inventory.addItem(tr.getItem, tr.getCount);
+          audio.playPickup();
+          showToast(`Traded for ${tr.getCount} ${getDef?.name ?? tr.getItem}!`);
+          syncPlayerResourceMirror();
+          openDialogueModal(npcName, role);
+        });
+        listEl.appendChild(row);
+      }
+    }
+    dialogueModal.classList.remove('hidden');
+  }
+
+  function openChestModal(chestKey: string): void {
+    activeChestKey = chestKey;
+    if (!chestModal) return;
+    renderChestModal();
+    chestModal.classList.remove('hidden');
+  }
+
+  function renderChestModal(): void {
+    const cg = document.getElementById('modal-chest-grid');
+    const pg = document.getElementById('modal-chest-player-grid');
+    const chestSlots = inventory.getOrCreateChest(activeChestKey);
+    if (cg) {
+      cg.innerHTML = '';
+      chestSlots.forEach((slot, idx) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:6px;border:2px solid #92400e;background:rgba(255,251,235,0.85);cursor:pointer;';
+        if (slot) {
+          const def = ITEM_DEFS[slot.itemId];
+          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" style="width:22px;height:22px;image-rendering:pixelated;" /><span style="position:absolute;bottom:2px;right:4px;font:700 10px sans-serif;color:#451a03;">${slot.count}</span>`;
+          el.onclick = () => {
+            inventory.transferChestToBag(activeChestKey, idx);
+            audio.playUiClick();
+            renderChestModal();
+            syncPlayerResourceMirror();
+          };
+        }
+        cg.appendChild(el);
+      });
+    }
+    if (pg) {
+      pg.innerHTML = '';
+      inventory.bag.forEach((slot, idx) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:6px;border:2px solid #a16207;background:rgba(255,251,235,0.85);cursor:pointer;';
+        if (slot) {
+          const def = ITEM_DEFS[slot.itemId];
+          el.innerHTML = `<img src="${def?.icon ?? '/assets/ui/basket.png'}" style="width:22px;height:22px;image-rendering:pixelated;" /><span style="position:absolute;bottom:2px;right:4px;font:700 10px sans-serif;color:#451a03;">${slot.count}</span>`;
+          el.onclick = () => {
+            inventory.transferBagToChest(idx, activeChestKey);
+            audio.playUiClick();
+            renderChestModal();
+            syncPlayerResourceMirror();
+          };
+        }
+        pg.appendChild(el);
+      });
+    }
+  }
+
+  // Hotbar
   const hotbarTools: Array<{ id: typeof entities.activeTool; name: string; icon: string }> = [
     { id: 'axe', name: 'Axe', icon: '/assets/ui/axe.png' },
     { id: 'pickaxe', name: 'Pickaxe', icon: '/assets/ui/pickaxe.png' },
@@ -381,8 +899,8 @@ async function bootstrapV2(): Promise<void> {
 
   const BUILD_CATEGORIES: Record<'houses' | 'farms' | 'stations' | 'blocks', BlockType[]> = {
     houses: ['wood_floor', 'stone_wall', 'wood_wall', 'plaster_wall', 'brick_wall', 'window_wall', 'door_closed', 'roof_tile', 'carpet'],
-    farms: ['grass', 'dirt', 'sand', 'bridge', 'fence'],
-    stations: ['bed', 'table', 'chair', 'bookshelf', 'chest', 'workbench', 'potted_plant', 'lantern'],
+    farms: ['grass', 'dirt', 'sand', 'bridge', 'fence', 'fence_gate_closed'],
+    stations: ['bed', 'table', 'chair', 'bookshelf', 'chest', 'workbench', 'furnace', 'campfire', 'torch', 'anvil', 'signpost', 'potted_plant', 'lantern'],
     blocks: ['grass', 'dirt', 'stone', 'sand', 'snow', 'cobble_road', 'bridge'],
   };
 
@@ -456,7 +974,6 @@ async function bootstrapV2(): Promise<void> {
       }
     }
 
-    // Draw nearby NPCs (gold) and remote players (cyan)
     radarCtx.fillStyle = '#facc15';
     for (const n of entities.npcs) {
       const nx = Math.round((n.position.x - px + halfW) * scale);
@@ -470,7 +987,6 @@ async function bootstrapV2(): Promise<void> {
       if (rx >= 0 && rx < w && ry >= 0 && ry < h) radarCtx.fillRect(rx - 2, ry - 2, 4, 4);
     }
 
-    // Local player dot at center
     radarCtx.fillStyle = '#ffffff';
     radarCtx.fillRect(halfW * scale - 2, halfH * scale - 2, 4, 4);
     radarCtx.strokeStyle = '#16a34a';
@@ -478,11 +994,37 @@ async function bootstrapV2(): Promise<void> {
     radarCtx.strokeRect(halfW * scale - 2, halfH * scale - 2, 4, 4);
   }
 
-  // --- Toolbar & Modal Listeners ---
+  // --- Wire ALL Toolbar & Modal Listeners ---
   function togglePause(force?: boolean): void {
     isPaused = force !== undefined ? force : !isPaused;
     pauseModal?.classList.toggle('hidden', !isPaused);
   }
+
+  document.getElementById('btn-open-inventory')?.addEventListener('click', () => {
+    invModal?.classList.toggle('hidden');
+    if (invModal && !invModal.classList.contains('hidden')) renderInventoryModal();
+  });
+  document.getElementById('btn-close-inventory')?.addEventListener('click', () => invModal?.classList.add('hidden'));
+  document.querySelectorAll<HTMLButtonElement>('.craft-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      craftCategory = (btn.dataset.category as any) || 'tools';
+      document.querySelectorAll('.craft-tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderInventoryModal();
+    });
+  });
+
+  document.getElementById('btn-toggle-objectives')?.addEventListener('click', () => {
+    objectivesPanel?.classList.toggle('hidden');
+    if (objectivesPanel && !objectivesPanel.classList.contains('hidden')) renderObjectives();
+  });
+  document.getElementById('btn-close-objectives')?.addEventListener('click', () => objectivesPanel?.classList.add('hidden'));
+
+  document.getElementById('btn-toggle-mobile-controls')?.addEventListener('click', () => {
+    mobileWrap.classList.toggle('hidden');
+  });
+
+  document.getElementById('btn-close-dialogue')?.addEventListener('click', () => dialogueModal?.classList.add('hidden'));
+  document.getElementById('btn-close-chest')?.addEventListener('click', () => chestModal?.classList.add('hidden'));
 
   document.getElementById('btn-toggle-build')?.addEventListener('click', () => {
     buildPanel?.classList.toggle('hidden');
@@ -492,34 +1034,272 @@ async function bootstrapV2(): Promise<void> {
     }
     renderBuildPalette();
   });
-  document.getElementById('btn-close-build')?.addEventListener('click', () => {
-    buildPanel?.classList.add('hidden');
-  });
+  document.getElementById('btn-close-build')?.addEventListener('click', () => buildPanel?.classList.add('hidden'));
+
   document.getElementById('btn-toggle-audio')?.addEventListener('click', () => {
-    audio.toggleMute();
+    const muted = audio.toggleMute();
+    showToast(muted ? 'Audio muted' : 'Audio unmuted');
   });
   document.getElementById('btn-toggle-fullscreen')?.addEventListener('click', () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-    }
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
   });
   document.getElementById('btn-open-pause')?.addEventListener('click', () => togglePause(true));
   document.getElementById('btn-close-pause')?.addEventListener('click', () => togglePause(false));
   document.getElementById('btn-resume-game')?.addEventListener('click', () => togglePause(false));
+
+  document.getElementById('btn-save-game')?.addEventListener('click', () => {
+    const ok = inventory.saveToLocalStorage(buildSaveState());
+    showToast(ok ? 'World saved!' : 'Save failed (storage full)');
+  });
+  document.getElementById('btn-load-game')?.addEventListener('click', () => {
+    const save = inventory.loadFromLocalStorage();
+    if (!save) {
+      showToast('No saved world found.');
+      return;
+    }
+    applySaveState(save);
+    togglePause(false);
+  });
+
   document.getElementById('btn-reset-game')?.addEventListener('click', () => {
     const newSeed = `sunnyside-${Math.floor(Math.random() * 100000)}`;
     world.regenerate(newSeed, false);
     world.ensureChunksAround(18, 12, 3);
     entities.resetForWorld(world);
+    inventory.seedStarterItems();
+    systems.crops.clear();
     cam.x = entities.player.x * TILE_SIZE;
     cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
     togglePause(false);
+    showToast(`Generated new world: ${newSeed}`);
   });
-  document.getElementById('btn-menu-settings')?.addEventListener('click', () => {
-    togglePause(true);
+
+  document.getElementById('btn-respawn')?.addEventListener('click', () => {
+    gameoverModal?.classList.add('hidden');
+    entities.respawnPlayer(world, inventory.bedSpawn);
+    cam.x = entities.player.x * TILE_SIZE;
+    cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
+    showToast(inventory.bedSpawn ? 'Respawned at your bed!' : 'Respawned at the village!');
   });
+
+  document.getElementById('btn-menu-settings')?.addEventListener('click', () => togglePause(true));
+
+  // --- Interact Handler ([E] key) ---
+  function handleInteract(): void {
+    if (interactCooldown > 0 || entities.isDead) return;
+    interactCooldown = 0.25;
+
+    // 1. Check nearby hovered/facing interactive block (doors, gates, chests, beds, signs, stations)
+    const tx = hover?.tileX ?? Math.floor(entities.player.x);
+    const ty = hover?.tileY ?? Math.floor(entities.player.y);
+    const distToHover = Math.hypot(tx + 0.5 - entities.player.x, ty + 0.5 - entities.player.y);
+    if (distToHover <= 3.0) {
+      const topZ = world.blockMap.getColumnTopZ(tx, ty);
+      const topBlock = topZ >= 0 ? world.blockMap.getBlock(tx, ty, topZ) : undefined;
+
+      // Harvest mature crop
+      const harvested = systems.harvestCrop(tx, ty);
+      if (harvested) {
+        inventory.spawnDrop(harvested.crop, 1 + Math.floor(Math.random() * 2), tx + 0.5, ty + 0.5, harvested.z);
+        const seedId = `seeds_${harvested.crop}`;
+        if (ITEM_DEFS[seedId]) inventory.spawnDrop(seedId, 1, tx + 0.5, ty + 0.5, harvested.z);
+        audio.playPickup();
+        const q = inventory.advanceQuest('q_plant_crop', 1);
+        if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+        return;
+      }
+
+      if (topBlock) {
+        if (topBlock.type === 'door_closed' || topBlock.type === 'door_open') {
+          const nextType: BlockType = topBlock.type === 'door_closed' ? 'door_open' : 'door_closed';
+          world.placeBlock(nextType, tx, ty, topZ, 'player', { allowOverwrite: true, skipSupportCheck: true });
+          audio.playDoorCreak();
+          netClient?.sendAction({ type: 'placeBlock', blockType: nextType, tx, ty, tz: topZ, authoritative: Boolean(netClient.isHost) });
+          return;
+        }
+        if (topBlock.type === 'fence_gate_closed' || topBlock.type === 'fence_gate_open') {
+          const nextType: BlockType = topBlock.type === 'fence_gate_closed' ? 'fence_gate_open' : 'fence_gate_closed';
+          world.placeBlock(nextType, tx, ty, topZ, 'player', { allowOverwrite: true, skipSupportCheck: true });
+          audio.playDoorCreak();
+          netClient?.sendAction({ type: 'placeBlock', blockType: nextType, tx, ty, tz: topZ, authoritative: Boolean(netClient.isHost) });
+          return;
+        }
+        if (topBlock.type === 'chest') {
+          openChestModal(`${tx},${ty},${topZ}`);
+          audio.playUiClick();
+          return;
+        }
+        if (topBlock.type === 'bed') {
+          inventory.bedSpawn = { x: tx + 0.5, y: ty + 0.5, z: topZ + 1 };
+          const h = (gameMinutes / 60) % 24;
+          if (h >= 19 || h < 5) {
+            gameMinutes = 6 * 60 + 30;
+            entities.player.health = entities.player.maxHealth;
+            entities.playerEntity.health = entities.player.maxHealth;
+            showToast('Slept through the night! Spawn point set.');
+          } else {
+            showToast('Bed spawn point updated!');
+          }
+          audio.playHeartChime();
+          return;
+        }
+        if (topBlock.type === 'workbench' || topBlock.type === 'furnace' || topBlock.type === 'anvil') {
+          invModal?.classList.remove('hidden');
+          renderInventoryModal();
+          return;
+        }
+        if (topBlock.type === 'signpost') {
+          const sk = `${tx},${ty},${topZ}`;
+          const prev = inventory.signs.get(sk) ?? '';
+          const next = window.prompt('Signpost message:', prev);
+          if (next !== null) inventory.signs.set(sk, next.slice(0, 60));
+          return;
+        }
+      }
+    }
+
+    // 2. Otherwise pet animal / talk to NPC
+    entities.triggerAction('DOING');
+    audio.playHeartChime();
+    netClient?.sendAction({ type: 'playerAnim', anim: 'DOING', x: entities.player.x, y: entities.player.y });
+  }
+
+  // --- Execute Active Tool Action (unified TOOL_DEFS + real drops + SFX) ---
+  function executeActiveTool(isShift: boolean): void {
+    if (!hover || toolCooldown > 0 || entities.isDead) return;
+    const tool = entities.activeTool;
+    const def = TOOL_DEFS[tool];
+    const worldX = hover.tileX + 0.5;
+    const worldY = hover.tileY + 0.5;
+    const dist = Math.hypot(worldX - entities.player.x, worldY - entities.player.y);
+    if (dist > def.range + 1.5 && tool !== 'hammer') return;
+
+    toolCooldown = def.cooldown;
+    if (def.staminaCost > 0 && !inventory.creativeMode) {
+      entities.player.stamina = Math.max(0, entities.player.stamina - def.staminaCost);
+    }
+    entities.playerEntity.anim.flipX = worldX < entities.playerEntity.position.x;
+
+    let anim: 'AXE' | 'MINING' | 'DIG' | 'ATTACK' | 'WATERING' | 'HAMMERING' | 'CASTING' | 'DOING' = def.animName;
+    if (tool === 'axe') {
+      audio.playChop();
+      const hit = entities.damageNearbyEnemies(worldX, worldY, def.damage, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost, world);
+      if (hit && netClient && !netClient.isHost) {
+        netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: def.damage, ax: entities.player.x, ay: entities.player.y });
+      }
+      const nearProps = world.getPropsInBounds(Math.floor(worldX) - 2, Math.floor(worldX) + 2, Math.floor(worldY) - 2, Math.floor(worldY) + 2);
+      const tree = nearProps.find((pr) => (pr.type.includes('tree') || pr.type === 'conifer') && Math.hypot(pr.x + 0.5 - worldX, pr.y + 0.5 - worldY) < 1.8);
+      if (tree) {
+        const res = systems.hitTree(tree.id, 3);
+        entities.spawnVfx('vfx_dust_general', tree.x + 0.5, tree.y + 0.5, tree.z, 8, 0.06, 1.4);
+        if (res.felled) {
+          inventory.spawnDrop('wood', 3 + Math.floor(Math.random() * 2), tree.x + 0.5, tree.y + 0.5, tree.z);
+          inventory.spawnDrop('sapling', 1, tree.x + 0.5, tree.y + 0.5, tree.z);
+          const q = inventory.advanceQuest('q_chop_tree', 1);
+          if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+          netClient?.sendAction({ type: 'removeProp', propId: tree.id, tx: tree.x, ty: tree.y });
+        }
+      }
+    } else if (tool === 'pickaxe') {
+      audio.playMine();
+      const hit = entities.damageNearbyEnemies(worldX, worldY, def.damage, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost, world);
+      if (hit && netClient && !netClient.isHost) {
+        netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: def.damage, ax: entities.player.x, ay: entities.player.y });
+      }
+      const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
+      const topBlock = topZ >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, topZ) : undefined;
+      if (topBlock && world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
+        audio.playBlockBreak();
+        const dropId =
+          topBlock.type === 'ore_coal' ? 'coal'
+          : topBlock.type === 'ore_iron' ? 'iron_ore'
+          : topBlock.type === 'ore_gold' ? 'gold_ore'
+          : 'stone';
+        inventory.spawnDrop(dropId, 1, worldX, worldY, hover.targetZ);
+        const q = inventory.advanceQuest('q_mine_block', 1);
+        if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+        entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.4);
+        netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
+      }
+    } else if (tool === 'sword') {
+      audio.playSwing();
+      const bonus = inventory.countItem('iron_sword') > 0 ? 12 : 0;
+      const hit = entities.damageNearbyEnemies(worldX, worldY, def.damage + bonus, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost, world);
+      if (hit && netClient && !netClient.isHost) {
+        netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: def.damage + bonus, ax: entities.player.x, ay: entities.player.y });
+      }
+    } else if (tool === 'shovel') {
+      audio.playDig();
+      const c = world.getTerrainCell(hover.tileX, hover.tileY);
+      if (c && c.waterLevel === 0) {
+        const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
+        const topBlock = topZ >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, topZ) : undefined;
+        if (topBlock?.type === 'tilled_soil' && !systems.crops.has(systems.cropKey(hover.tileX, hover.tileY))) {
+          // Plant first available seed!
+          const seedSlot = inventory.bag.find((s) => s && ITEM_DEFS[s.itemId]?.category === 'seed' && ITEM_DEFS[s.itemId]?.cropId);
+          if (seedSlot) {
+            const cropId = ITEM_DEFS[seedSlot.itemId].cropId as CropType;
+            inventory.removeItem(seedSlot.itemId, 1);
+            systems.plantCrop(hover.tileX, hover.tileY, topZ + 1, cropId);
+            showToast(`Planted ${cropId}!`);
+          }
+        } else {
+          const placed = world.placeBlock('tilled_soil', hover.tileX, hover.tileY, c.height - 1, 'player', { allowOverwrite: true });
+          if (placed.ok) {
+            entities.spawnVfx('vfx_dust_general', worldX, worldY, c.height, 8, 0.06, 1.2);
+            netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: hover.tileX, ty: hover.tileY, tz: c.height - 1, authoritative: Boolean(netClient.isHost) });
+          }
+        }
+      }
+    } else if (tool === 'water') {
+      audio.playWater();
+      if (systems.waterCrop(hover.tileX, hover.tileY)) {
+        showToast('Crop watered!');
+      }
+      entities.spawnVfx('vfx_glint_1', worldX, worldY, hover.targetZ, 6, 0.08, 1.5);
+    } else if (tool === 'rod') {
+      const waterCell = world.getTerrainCell(hover.tileX, hover.tileY);
+      if (waterCell && waterCell.waterLevel > 0) {
+        if (entities.fishingState === 'NONE') {
+          audio.playCast();
+          setTimeout(() => audio.playSplash(), 180);
+          entities.fishingState = 'CASTING';
+          entities.fishingTimer = 0.7;
+          entities.fishingBobber = { x: worldX, y: worldY, z: waterCell.waterLevel };
+          entities.playerEntity.anim.currentFrame = 0;
+          entities.playerEntity.anim.frameTimer = 0;
+          entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ, 4, 0.08, 1.5);
+        }
+        netClient?.sendAction({ type: 'playerAnim', anim: 'CASTING', x: entities.player.x, y: entities.player.y });
+        return;
+      }
+    } else if (tool === 'hammer') {
+      if (isShift) {
+        const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
+        if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
+          audio.playBlockBreak();
+          entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.3);
+          netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
+        }
+      } else if (hover.canPlace) {
+        const placed = world.placeBlock(selectedBlock, hover.tileX, hover.tileY, hover.targetZ, 'player');
+        if (placed.ok) {
+          audio.playBuild();
+          const q = inventory.advanceQuest('q_build_block', 1);
+          if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+          entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ + 1, 4, 0.06, 1.4);
+          netClient?.sendAction({ type: 'placeBlock', blockType: selectedBlock, tx: hover.tileX, ty: hover.tileY, tz: hover.targetZ, authoritative: Boolean(netClient.isHost) });
+        }
+      }
+    } else {
+      handleInteract();
+      return;
+    }
+
+    entities.triggerAction(anim);
+    netClient?.sendAction({ type: 'playerAnim', anim, x: entities.player.x, y: entities.player.y });
+  }
 
   // --- Keyboard & Mouse Input ---
   const keys = new Set<string>();
@@ -533,10 +1313,22 @@ async function bootstrapV2(): Promise<void> {
     if (!gameStarted || document.activeElement?.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
+      // Close open overlays before opening pause
+      if (invModal && !invModal.classList.contains('hidden')) { invModal.classList.add('hidden'); return; }
+      if (dialogueModal && !dialogueModal.classList.contains('hidden')) { dialogueModal.classList.add('hidden'); return; }
+      if (chestModal && !chestModal.classList.contains('hidden')) { chestModal.classList.add('hidden'); return; }
       togglePause();
       return;
     }
     if (isPaused) return;
+
+    if (k === 'enter' || k === '/') {
+      e.preventDefault();
+      chatInput.classList.remove('hidden');
+      chatInput.value = k === '/' ? '/' : '';
+      chatInput.focus();
+      return;
+    }
     keys.add(k);
 
     if (e.key >= '1' && e.key <= '8') {
@@ -547,6 +1339,14 @@ async function bootstrapV2(): Promise<void> {
         renderBuildPalette();
       }
     }
+    if (k === 'i' || k === 'c') {
+      invModal?.classList.toggle('hidden');
+      if (invModal && !invModal.classList.contains('hidden')) renderInventoryModal();
+    }
+    if (k === 'o') {
+      objectivesPanel?.classList.toggle('hidden');
+      if (objectivesPanel && !objectivesPanel.classList.contains('hidden')) renderObjectives();
+    }
     if (k === 'b') {
       buildPanel?.classList.toggle('hidden');
       if (buildPanel && !buildPanel.classList.contains('hidden')) {
@@ -555,37 +1355,28 @@ async function bootstrapV2(): Promise<void> {
       }
       renderBuildPalette();
     }
+    if (k === 't') {
+      const emotes = ['👋', '❤️', '👍', '😄', '❗', '❓'];
+      const em = emotes[emoteIdx++ % emotes.length];
+      systems.addBubble('local', 'chat', em, 2.5);
+      netClient?.sendAction({ type: 'emote', text: em });
+    }
     if (k === 'm') audio.toggleMute();
     if (k === 'p') followPlayer = !followPlayer;
     if (k === 'r') {
-      entities.triggerRoll();
-      netClient?.sendAction({
-        type: 'playerAnim',
-        anim: 'ROLL',
-        x: entities.player.x,
-        y: entities.player.y,
-      });
+      if (entities.triggerRoll()) {
+        netClient?.sendAction({ type: 'playerAnim', anim: 'ROLL', x: entities.player.x, y: entities.player.y });
+      }
     }
     if (k === 'f') entities.feedOrEat();
     if (k === 'q' || k === 'g') entities.playerEntity.isGuarding = true;
-    if (k === 'e') {
-      entities.triggerAction('DOING');
-      netClient?.sendAction({
-        type: 'playerAnim',
-        anim: 'DOING',
-        x: entities.player.x,
-        y: entities.player.y,
-      });
-    }
+    if (k === 'e') handleInteract();
     if (k === ' ') {
       e.preventDefault();
-      entities.playerEntity.jump();
-      netClient?.sendAction({
-        type: 'playerAnim',
-        anim: 'JUMP',
-        x: entities.player.x,
-        y: entities.player.y,
-      });
+      if (entities.playerEntity.jump()) {
+        audio.playJump();
+        netClient?.sendAction({ type: 'playerAnim', anim: 'JUMP', x: entities.player.x, y: entities.player.y });
+      }
     }
   });
 
@@ -598,7 +1389,26 @@ async function bootstrapV2(): Promise<void> {
 
   canvas.addEventListener('mousedown', (e) => {
     if (!gameStarted || isPaused) return;
-    if (e.button === 1 || e.altKey) {
+    // Alt+Click drops a pulsing map ping!
+    if (e.altKey && hover) {
+      systems.addPing(hover.tileX + 0.5, hover.tileY + 0.5, hover.targetZ, entities.player.name);
+      audio.playUiClick();
+      netClient?.sendAction({ type: 'ping', x: hover.tileX + 0.5, y: hover.tileY + 0.5, z: hover.targetZ, author: entities.player.name });
+      return;
+    }
+    // Middle-click: Eyedropper in build mode, or camera pan
+    if (e.button === 1) {
+      if (entities.activeTool === 'hammer' && hover) {
+        const tz = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
+        const tb = tz >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, tz) : undefined;
+        if (tb && BLOCK_DEFS[tb.type].placeableByPlayer) {
+          selectedBlock = tb.type;
+          renderHotbar();
+          renderBuildPalette();
+          showToast(`Picked ${BLOCK_DEFS[tb.type].name}`);
+          return;
+        }
+      }
       isDragging = true;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
@@ -606,146 +1416,13 @@ async function bootstrapV2(): Promise<void> {
       camStartY = cam.y;
       return;
     }
-
-    // Right-click: Guard / Block stance
     if (e.button === 2) {
       entities.playerEntity.isGuarding = true;
       return;
     }
-
-    // Left-click: Execute active tool's mouse action (throttled to prevent animation spam)
-    if (e.button === 0 && hover) {
-      if (toolCooldown > 0) return;
-      toolCooldown = entities.activeTool === 'rod' ? 0.55 : 0.38;
-      const worldX = hover.tileX + 0.5;
-      const worldY = hover.tileY + 0.5;
-      entities.playerEntity.anim.flipX = worldX < entities.playerEntity.position.x;
-
-      const tool = entities.activeTool;
-      let anim: 'AXE' | 'MINING' | 'DIG' | 'ATTACK' | 'WATERING' | 'HAMMERING' | 'CASTING' | 'DOING' = 'ATTACK';
-      if (tool === 'axe') {
-        anim = 'AXE';
-        const hit = entities.damageNearbyEnemies(worldX, worldY, 14, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost);
-        if (hit && netClient && !netClient.isHost) {
-          netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: 14, ax: entities.player.x, ay: entities.player.y });
-        }
-        const cx = Math.floor(hover.tileX / 16);
-        const cy = Math.floor(hover.tileY / 16);
-        const chunk = world.chunks.get(`${cx},${cy}`);
-        if (chunk) {
-          const ti = chunk.props.findIndex(
-            (pr) => (pr.type.includes('tree') || pr.type === 'conifer') && Math.hypot(pr.x + 0.5 - worldX, pr.y + 0.5 - worldY) < 1.8
-          );
-          if (ti >= 0) {
-            const tr = chunk.props[ti];
-            entities.spawnVfx('vfx_dust_general', tr.x + 0.5, tr.y + 0.5, tr.z, 8, 0.06, 1.8);
-            chunk.props.splice(ti, 1);
-            entities.player.wood += 3;
-            netClient?.sendAction({ type: 'removeProp', tx: tr.x, ty: tr.y });
-          }
-        }
-      } else if (tool === 'pickaxe') {
-        anim = 'MINING';
-        const hit = entities.damageNearbyEnemies(worldX, worldY, 12, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost);
-        if (hit && netClient && !netClient.isHost) {
-          netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: 12, ax: entities.player.x, ay: entities.player.y });
-        }
-        const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
-        if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
-          entities.player.stone += 1;
-          entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.4);
-          netClient?.sendAction({
-            type: 'removeBlock',
-            tx: hover.tileX,
-            ty: hover.tileY,
-            tz: topZ,
-            authoritative: Boolean(netClient.isHost),
-          });
-        }
-      } else if (tool === 'sword') {
-        anim = 'ATTACK';
-        const hit = entities.damageNearbyEnemies(worldX, worldY, 22, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost);
-        if (hit && netClient && !netClient.isHost) {
-          netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: 22, ax: entities.player.x, ay: entities.player.y });
-        }
-      } else if (tool === 'shovel') {
-        anim = 'DIG';
-        const c = world.getTerrainCell(hover.tileX, hover.tileY);
-        if (c && c.waterLevel === 0) {
-          const placed = world.placeBlock('tilled_soil', hover.tileX, hover.tileY, c.height - 1, 'player');
-          if (placed.ok) {
-            entities.spawnVfx('vfx_dust_general', worldX, worldY, c.height, 8, 0.06, 1.2);
-            netClient?.sendAction({
-              type: 'placeBlock',
-              blockType: 'tilled_soil',
-              tx: hover.tileX,
-              ty: hover.tileY,
-              tz: c.height - 1,
-              authoritative: Boolean(netClient.isHost),
-            });
-          }
-        }
-      } else if (tool === 'water') {
-        anim = 'WATERING';
-        entities.spawnVfx('vfx_glint_1', worldX, worldY, hover.targetZ, 6, 0.08, 1.5);
-      } else if (tool === 'rod') {
-        anim = 'CASTING';
-        const waterCell = world.getTerrainCell(hover.tileX, hover.tileY);
-        if (waterCell && waterCell.waterLevel > 0) {
-          if (entities.fishingState === 'NONE') {
-            entities.fishingState = 'CASTING';
-            entities.fishingTimer = 0.7;
-            entities.playerEntity.anim.currentFrame = 0;
-            entities.playerEntity.anim.frameTimer = 0;
-            entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ, 4, 0.08, 1.5);
-          }
-          netClient?.sendAction({
-            type: 'playerAnim',
-            anim: 'CASTING',
-            x: entities.player.x,
-            y: entities.player.y,
-          });
-          return;
-        }
-      } else if (tool === 'hammer') {
-        anim = 'HAMMERING';
-        if (e.shiftKey) {
-          const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
-          if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
-            entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.3);
-            netClient?.sendAction({
-              type: 'removeBlock',
-              tx: hover.tileX,
-              ty: hover.tileY,
-              tz: topZ,
-              authoritative: Boolean(netClient.isHost),
-            });
-          }
-        } else if (hover.canPlace) {
-          const placed = world.placeBlock(selectedBlock, hover.tileX, hover.tileY, hover.targetZ, 'player');
-          if (placed.ok) {
-            entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ + 1, 4, 0.06, 1.4);
-            netClient?.sendAction({
-              type: 'placeBlock',
-              blockType: selectedBlock,
-              tx: hover.tileX,
-              ty: hover.tileY,
-              tz: hover.targetZ,
-              authoritative: Boolean(netClient.isHost),
-            });
-          }
-        }
-      } else {
-        anim = 'DOING';
-      }
-
-      entities.triggerAction(anim);
-      netClient?.sendAction({
-        type: 'playerAnim',
-        anim,
-        x: entities.player.x,
-        y: entities.player.y,
-      });
+    if (e.button === 0) {
+      isMouseDown = true;
+      executeActiveTool(e.shiftKey);
     }
   });
 
@@ -760,6 +1437,7 @@ async function bootstrapV2(): Promise<void> {
 
   window.addEventListener('mouseup', () => {
     isDragging = false;
+    isMouseDown = false;
     entities.playerEntity.isGuarding = false;
   });
 
@@ -778,9 +1456,15 @@ async function bootstrapV2(): Promise<void> {
     document.querySelectorAll('.view-panel').forEach((el) => el.classList.remove('active'));
     gameView?.classList.add('active');
     resize();
+    // Pre-open spawn safety gate: ensure chunks loaded and player is never trapped!
+    world.ensureChunksAround(Math.floor(entities.player.x), Math.floor(entities.player.y), 3);
+    entities.ensurePlayerNotStuck(world);
+    cam.x = entities.player.x * TILE_SIZE;
+    cam.y = entities.player.y * TILE_SIZE - entities.player.z * HEIGHT_STEP;
     gameStarted = true;
     renderHotbar();
     renderBuildPalette();
+    renderObjectives();
     updateSurvivalHud();
   }
 
@@ -801,6 +1485,8 @@ async function bootstrapV2(): Promise<void> {
     renderer,
     cam,
     entities,
+    inventory,
+    systems,
     generateProceduralHouse,
     startMultiplayer,
     enterGameView,
@@ -812,7 +1498,6 @@ async function bootstrapV2(): Promise<void> {
     getEnvironment: () => ({ gameMinutes, weather }),
   };
 
-  // Optional autostart query param for quick dev/test
   const params = new URLSearchParams(window.location.search);
   if (params.get('autostart') === '1') {
     mainMenu.hideMenu();
@@ -823,7 +1508,7 @@ async function bootstrapV2(): Promise<void> {
   let lastTime = performance.now();
   let hudTick = 0;
   let minimapTick = 0;
-  let gameMinutes = 8 * 60 + 30; // Start at 08:30 AM
+  let gameMinutes = 8 * 60 + 30;
   let weather: WeatherType = 'clear';
   let weatherTimer = 50;
   let stormFlash = 0;
@@ -834,6 +1519,13 @@ async function bootstrapV2(): Promise<void> {
 
     if (gameStarted && !isPaused) {
       if (toolCooldown > 0) toolCooldown = Math.max(0, toolCooldown - dt);
+      if (interactCooldown > 0) interactCooldown = Math.max(0, interactCooldown - dt);
+
+      // Smooth hold-to-use repeat for continuous chopping/mining/building
+      if (isMouseDown && TOOL_DEFS[entities.activeTool].canHoldRepeat && toolCooldown <= 0) {
+        executeActiveTool(keys.has('shift'));
+      }
+
       gameMinutes = (gameMinutes + dt * 3) % (24 * 60);
 
       if (!netClient || netClient.isHost) {
@@ -844,12 +1536,35 @@ async function bootstrapV2(): Promise<void> {
           weather = r < 0.48 ? 'clear' : r < 0.72 ? 'overcast' : r < 0.90 ? 'rain' : 'storm';
         }
       }
+      if (weather !== lastWeather) {
+        lastWeather = weather;
+        audio.setWeatherAmbience(weather);
+      }
       if (weather === 'storm') {
         if (stormFlash > 0) stormFlash = Math.max(0, stormFlash - dt * 2.8);
-        else if (Math.random() < dt * 0.18) stormFlash = 1.0;
+        else if (Math.random() < dt * 0.18) {
+          stormFlash = 1.0;
+          audio.playThunder();
+        }
       } else {
         stormFlash = 0;
       }
+
+      // Update crops, tree shake/fall, bubbles, pings, and magnetic world drops
+      systems.updateCrops(dt, weather === 'rain' || weather === 'storm');
+      systems.updateTreesAndEffects(dt, (propId) => {
+        world.removeProp(propId, true);
+      });
+      inventory.updateDrops(
+        dt,
+        entities.player.x,
+        entities.player.y,
+        (dx, dy) => entities.getGroundZ(dx, dy, world),
+        () => {
+          audio.playPickup();
+          syncPlayerResourceMirror();
+        }
+      );
 
       hudTick += dt;
       minimapTick += dt;
@@ -910,7 +1625,6 @@ async function bootstrapV2(): Promise<void> {
       const centerTileY = Math.floor(cam.y / TILE_SIZE);
       world.ensureChunksAround(centerTileX, centerTileY, 3);
 
-      // Animals & NPCs: Host simulates & broadcasts; Guest interpolates Host state
       if (!netClient || netClient.isHost) {
         entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
         entities.updateAnimals(dt, world, gameMinutes, weather);
@@ -929,7 +1643,6 @@ async function bootstrapV2(): Promise<void> {
         entities.updateGuestEntities(dt, world, netClient.interpolator);
       }
 
-      // Send local player position, facing, and animation state
       if (netClient) {
         netClient.sendInput(entities.player.vx, entities.player.vy, entities.player.isSprinting, ++inputSeq, dt, {
           posX: entities.playerEntity.position.x,
@@ -950,9 +1663,7 @@ async function bootstrapV2(): Promise<void> {
         topZ < waterLevel &&
         (selectedBlock === 'bridge' || selectedBlock === 'pier');
       const targetZ = isWaterDeck ? waterLevel : Math.max(0, topZ + 1);
-      const check = world.blockMap.canPlaceBlock(selectedBlock, tileX, tileY, targetZ, {
-        waterLevel,
-      });
+      const check = world.blockMap.canPlaceBlock(selectedBlock, tileX, tileY, targetZ, { waterLevel });
       const standingHere =
         Math.floor(entities.player.x) === tileX &&
         Math.floor(entities.player.y) === tileY;
@@ -975,7 +1686,14 @@ async function bootstrapV2(): Promise<void> {
         now,
         entities,
         entities.activeTool === 'hammer',
-        { gameMinutes, weather, stormFlash },
+        {
+          gameMinutes,
+          weather,
+          stormFlash,
+          systems,
+          drops: inventory.drops,
+          floatingTexts: inventory.floatingTexts,
+        },
       );
     }
 

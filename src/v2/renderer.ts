@@ -1,6 +1,9 @@
 import { AssetManagerV2 } from "./assets";
 import { BLOCK_DEFS } from "./blocks";
 import { EntityManagerV2, getEnemyAnimSpec } from "./entities";
+import type { FloatingText, WorldDrop } from "./inventory";
+import { ITEM_DEFS } from "./items";
+import type { WorldSystemsV2 } from "./systems";
 import { BlockRecord, BlockType, DebugViewOptions, PropRecord, TerrainCell } from "./types";
 import { WorldV2 } from "./world";
 
@@ -56,6 +59,9 @@ export interface EnvironmentRenderState {
   gameMinutes: number;
   weather: WeatherType;
   stormFlash?: number;
+  systems?: WorldSystemsV2;
+  drops?: WorldDrop[];
+  floatingTexts?: FloatingText[];
 }
 
 export class RendererV2 {
@@ -64,6 +70,20 @@ export class RendererV2 {
   private lightCtx: CanvasRenderingContext2D;
   private assets: AssetManagerV2;
   private currentPlayerPos: { x: number; y: number } | null = null;
+  private playerPositions: Array<{ x: number; y: number }> = [];
+  private currentWeather: WeatherType = 'clear';
+  private currentSystems: WorldSystemsV2 | null = null;
+  private silhouetteCache = new Map<string, HTMLCanvasElement>();
+  private cleanTreeFrameCache = new Map<string, HTMLCanvasElement>();
+  private sunState: {
+    sunDX: number; // shadow direction X (away from sun)
+    sunDY: number; // shadow direction Y (away from sun)
+    sunSlope: number; // height drop per tile along shadow (tan elevation)
+    shearX: number; // affine horizontal skew for sprite silhouette shadows
+    scaleY: number; // affine vertical projection factor for sprite silhouette shadows
+    alpha: number; // overall shadow opacity scaled by time & weather
+    isNight: boolean;
+  } = { sunDX: 0.7, sunDY: 0.7, sunSlope: 0.9, shearX: 0.4, scaleY: 0.36, alpha: 0.28, isNight: false };
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -196,6 +216,16 @@ export class RendererV2 {
     this.currentPlayerPos = entities
       ? { x: entities.playerEntity.position.x, y: entities.playerEntity.position.y }
       : null;
+    this.playerPositions = [];
+    if (entities) {
+      this.playerPositions.push({ x: entities.playerEntity.position.x, y: entities.playerEntity.position.y });
+      for (const rp of entities.remotePlayers.values()) {
+        this.playerPositions.push({ x: rp.entity.position.x, y: rp.entity.position.y });
+      }
+    }
+    this.currentWeather = env?.weather ?? 'clear';
+    this.currentSystems = env?.systems ?? null;
+    this.sunState = this.computeSunState(env?.gameMinutes ?? (8 * 60 + 30), this.currentWeather);
     const { ctx, canvas } = this;
     ctx.imageSmoothingEnabled = false;
 
@@ -215,23 +245,18 @@ export class RendererV2 {
     const minY = Math.floor((cam.y - halfH) / TILE_SIZE) - 4;
     const maxY = Math.ceil((cam.y + halfH) / TILE_SIZE) + 8; // Extra padding for high elevation tiles
 
-    // Index props by anchor row Y for proper front-to-back depth sorting
+    // Spatial chunk-based prop lookup (no full-world scan!)
     const propsByRow = new Map<number, PropRecord[]>();
     if (!debug.showUnderground) {
-      for (const prop of world.props.values()) {
-        if (
-          prop.x >= minX - 2 &&
-          prop.x <= maxX + 2 &&
-          prop.y >= minY - 2 &&
-          prop.y <= maxY + 2
-        ) {
-          let list = propsByRow.get(prop.y);
-          if (!list) {
-            list = [];
-            propsByRow.set(prop.y, list);
-          }
-          list.push(prop);
+      const visibleProps = world.getPropsInBounds(minX - 2, maxX + 2, minY - 2, maxY + 2);
+      for (const prop of visibleProps) {
+        const row = Math.floor(prop.y);
+        let list = propsByRow.get(row);
+        if (!list) {
+          list = [];
+          propsByRow.set(row, list);
         }
+        list.push(prop);
       }
       for (const list of propsByRow.values()) {
         list.sort((a, b) => a.x - b.x);
@@ -300,6 +325,23 @@ export class RendererV2 {
           }
         }
 
+        // A2. Universal height-aware sub-tile sun shadow (2x2 quadrants per tile):
+        // Works accurately for ANY height delta including 1-block-high platforms at all sun angles!
+        if (!debug.showUnderground && this.sunState.alpha > 0.02) {
+          const halfT = TILE_SIZE * 0.5;
+          for (let qy = 0; qy < 2; qy++) {
+            for (let qx = 0; qx < 2; qx++) {
+              const sampleX = x + (qx === 0 ? 0.25 : 0.75);
+              const sampleY = y + (qy === 0 ? 0.25 : 0.75);
+              const s = this.computePointSunShadow(x, y, sampleX, sampleY, effCurZ, world);
+              if (s > 0.01) {
+                ctx.fillStyle = `rgba(15, 25, 58, ${(s * this.sunState.alpha).toFixed(3)})`;
+                ctx.fillRect(px + qx * halfT - 0.25, py + qy * halfT - 0.25, halfT + 0.5, halfT + 0.5);
+              }
+            }
+          }
+        }
+
         // Skip side faces in underground debug mode
         if (debug.showUnderground) continue;
 
@@ -337,17 +379,94 @@ export class RendererV2 {
           );
         }
       }
-    }
 
-    // PASS 1b: Props & Living Entities Anchored on Row y (rendered after all terrain so row y+1 never clips hair/heads)
-    if (!debug.showUnderground) {
-      for (let y = minY; y <= maxY; y++) {
+      // 1b. Row-clipped ground shadow band: casts full unclipped tree/house/bush shadows
+      // onto row y from props on rows [y-3 .. y] on the same/lower elevation plane!
+      if (!debug.showUnderground && this.sunState.alpha > 0.02) {
+        const bandProps: PropRecord[] = [];
+        for (let pyRow = y - 3; pyRow <= y; pyRow++) {
+          const list = propsByRow.get(pyRow);
+          if (list) bandProps.push(...list);
+        }
+        if (bandProps.length > 0) {
+          for (const pr of bandProps) {
+            const bandY = y * TILE_SIZE - pr.z * HEIGHT_STEP;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect((minX - 2) * TILE_SIZE, bandY - 0.5, (maxX - minX + 5) * TILE_SIZE, TILE_SIZE + 1);
+            ctx.clip();
+            this.drawPropShadowOnly(pr);
+            ctx.restore();
+          }
+        }
+      }
+
+      // 2. Interleaved Row Drawables: sorted by exact continuous (baselineY, z, x, id)
+      // Rendered inside row y so tall cliffs on row y+1 properly occlude objects behind them!
+      if (!debug.showUnderground) {
+        type RowDrawable = { baselineY: number; z: number; x: number; id: string; draw: () => void };
+        const drawables: RowDrawable[] = [];
+
         const rowProps = propsByRow.get(y);
         if (rowProps) {
           for (const prop of rowProps) {
-            this.drawProp(prop);
+            drawables.push({
+              baselineY: prop.y + 0.5,
+              z: prop.z,
+              x: prop.x,
+              id: `p_${prop.id}`,
+              draw: () => this.drawProp(prop),
+            });
           }
         }
+
+        // World dropped items on row y
+        if (env?.drops) {
+          for (const d of env.drops) {
+            if (Math.floor(d.y) === y && d.x >= minX - 2 && d.x <= maxX + 2) {
+              drawables.push({
+                baselineY: d.y,
+                z: d.z,
+                x: d.x,
+                id: `d_${d.id}`,
+                draw: () => this.drawWorldDrop(d, timeMs),
+              });
+            }
+          }
+        }
+
+        // Standing village farm crops on row y (depth-sorted against animals, NPCs, & players!)
+        for (let cx = minX; cx <= maxX; cx++) {
+          const topZ = world.blockMap.getColumnTopZ(cx, y);
+          if (topZ < 0) continue;
+          const b = world.blockMap.getBlock(cx, y, topZ);
+          if (b?.type === 'wheat_crop') {
+            const cropZ = topZ + 1;
+            drawables.push({
+              baselineY: y + 0.62,
+              z: cropZ,
+              x: cx,
+              id: `wc_${cx}_${y}`,
+              draw: () => this.drawStandingCrop(cx, y, cropZ, timeMs),
+            });
+          }
+        }
+
+        // Growing crop plots on row y
+        if (env?.systems) {
+          for (const plot of env.systems.crops.values()) {
+            if (plot.y === y && plot.x >= minX - 1 && plot.x <= maxX + 1) {
+              drawables.push({
+                baselineY: plot.y + 0.65,
+                z: plot.z,
+                x: plot.x,
+                id: `c_${plot.x}_${plot.y}`,
+                draw: () => this.drawCropPlot(plot),
+              });
+            }
+          }
+        }
+
         if (entities) {
           const zScale = 0.72;
           for (const a of entities.animals) {
@@ -355,10 +474,18 @@ export class RendererV2 {
               const az = entities.getVisualZ(a.id, a.position.x, a.position.y, world);
               const gz = entities.getGroundZ(a.position.x, a.position.y, world);
               const baseZ = Math.min(az, gz);
-              const sx = a.position.x * TILE_SIZE;
-              const groundSy = a.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
-              (a.anim as any).fallOffsetPx = Math.max(0, (az - gz) * HEIGHT_STEP);
-              entities.lifeformRenderer.renderEntity(ctx, a, TILE_SIZE, false, sx, groundSy, zScale);
+              drawables.push({
+                baselineY: a.position.y,
+                z: az,
+                x: a.position.x,
+                id: `a_${a.id}`,
+                draw: () => {
+                  const sx = Math.round(a.position.x * TILE_SIZE);
+                  const groundSy = Math.round(a.position.y * TILE_SIZE - baseZ * HEIGHT_STEP);
+                  a.anim.fallOffsetPx = Math.max(0, (az - gz) * HEIGHT_STEP);
+                  entities.lifeformRenderer.renderEntity(ctx, a, TILE_SIZE, false, sx, groundSy, zScale);
+                },
+              });
             }
           }
           for (const npc of entities.npcs) {
@@ -366,10 +493,18 @@ export class RendererV2 {
               const nz = entities.getVisualZ(npc.id, npc.position.x, npc.position.y, world);
               const gz = entities.getGroundZ(npc.position.x, npc.position.y, world);
               const baseZ = Math.min(nz, gz);
-              const sx = npc.position.x * TILE_SIZE;
-              const groundSy = npc.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
-              (npc.anim as any).fallOffsetPx = Math.max(0, (nz - gz) * HEIGHT_STEP);
-              entities.lifeformRenderer.renderEntity(ctx, npc, TILE_SIZE, false, sx, groundSy, zScale);
+              drawables.push({
+                baselineY: npc.position.y,
+                z: nz,
+                x: npc.position.x,
+                id: `n_${npc.id}`,
+                draw: () => {
+                  const sx = Math.round(npc.position.x * TILE_SIZE);
+                  const groundSy = Math.round(npc.position.y * TILE_SIZE - baseZ * HEIGHT_STEP);
+                  npc.anim.fallOffsetPx = Math.max(0, (nz - gz) * HEIGHT_STEP);
+                  entities.lifeformRenderer.renderEntity(ctx, npc, TILE_SIZE, false, sx, groundSy, zScale);
+                },
+              });
             }
           }
           for (const en of entities.enemies) {
@@ -377,37 +512,54 @@ export class RendererV2 {
               const ez = entities.getVisualZ(en.id, en.x, en.y, world);
               const gz = entities.getGroundZ(en.x, en.y, world);
               const baseZ = Math.min(ez, gz);
-              const esx = en.x * TILE_SIZE;
-              const groundSy = en.y * TILE_SIZE - baseZ * HEIGHT_STEP;
-              const esy = en.y * TILE_SIZE - ez * HEIGHT_STEP;
-              const airDiff = Math.max(0, ez - gz);
-              const eShadowScale = Math.max(0.65, 1.0 - airDiff * 0.25);
-              entities.lifeformRenderer.renderShadow(ctx, esx, groundSy, 8 * zScale * eShadowScale, 3.2 * zScale * eShadowScale);
-              const { spec } = getEnemyAnimSpec(en);
-              const eImg = this.assets.getStrip(spec.stripKey);
-              if (eImg && eImg.width > 0) {
-                const fw = Math.floor(eImg.width / spec.totalFrames);
-                const fh = eImg.height;
-                const fIdx = en.frame % spec.totalFrames;
-                ctx.save();
-                if (en.state === 'DEAD') ctx.globalAlpha = Math.max(0.15, en.deathTimer / 1.2);
-                if (en.hurtTimer > 0) ctx.filter = 'brightness(2.0)';
-                ctx.translate(esx, esy);
-                if (en.facing === 'LEFT') ctx.scale(-1, 1);
-                const eScale = 1.65;
-                ctx.drawImage(eImg, fIdx * fw, 0, fw, fh, (-fw * eScale) / 2, -fh * eScale * 0.625, fw * eScale, fh * eScale);
-                ctx.restore();
-              }
+              drawables.push({
+                baselineY: en.y,
+                z: ez,
+                x: en.x,
+                id: `e_${en.id}`,
+                draw: () => {
+                  const esx = Math.round(en.x * TILE_SIZE);
+                  const groundSy = Math.round(en.y * TILE_SIZE - baseZ * HEIGHT_STEP);
+                  const esy = Math.round(en.y * TILE_SIZE - ez * HEIGHT_STEP);
+                  const airDiff = Math.max(0, ez - gz);
+                  const eShadowScale = Math.max(0.65, 1.0 - airDiff * 0.25);
+                  entities.lifeformRenderer.renderShadow(ctx, esx, groundSy, 8 * zScale * eShadowScale, 3.2 * zScale * eShadowScale);
+                  const { spec } = getEnemyAnimSpec(en);
+                  const eImg = this.assets.getStrip(spec.stripKey);
+                  if (eImg && eImg.width > 0) {
+                    const fw = Math.floor(eImg.width / spec.totalFrames);
+                    const fh = eImg.height;
+                    const fIdx = en.frame % spec.totalFrames;
+                    ctx.save();
+                    if (en.state === 'DEAD') ctx.globalAlpha = Math.max(0.15, en.deathTimer / 1.2);
+                    if (en.hurtTimer > 0) ctx.filter = 'brightness(2.0)';
+                    ctx.translate(esx, esy);
+                    if (en.facing === 'LEFT') ctx.scale(-1, 1);
+                    const eScale = 1.65;
+                    ctx.drawImage(eImg, fIdx * fw, 0, fw, fh, (-fw * eScale) / 2, -fh * eScale * 0.625, fw * eScale, fh * eScale);
+                    ctx.restore();
+                  }
+                },
+              });
             }
           }
           for (const rp of entities.remotePlayers.values()) {
-            if (Math.floor(rp.y) === y) {
+            if (Math.floor(rp.entity.position.y) === y) {
               const gz = entities.getGroundZ(rp.entity.position.x, rp.entity.position.y, world);
               const baseZ = Math.min(rp.z, gz);
-              const rpx = rp.entity.position.x * TILE_SIZE;
-              const groundSy = rp.entity.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
-              (rp.entity.anim as any).fallOffsetPx = Math.max(0, (rp.z - gz) * HEIGHT_STEP);
-              entities.lifeformRenderer.renderEntity(ctx, rp.entity, TILE_SIZE, false, rpx, groundSy, zScale);
+              drawables.push({
+                baselineY: rp.entity.position.y,
+                z: rp.z,
+                x: rp.entity.position.x,
+                id: `r_${rp.sessionId}`,
+                draw: () => {
+                  const rpx = Math.round(rp.entity.position.x * TILE_SIZE);
+                  const groundSy = Math.round(rp.entity.position.y * TILE_SIZE - baseZ * HEIGHT_STEP);
+                  rp.entity.anim.fallOffsetPx = Math.max(0, (rp.z - gz) * HEIGHT_STEP);
+                  entities.lifeformRenderer.renderEntity(ctx, rp.entity, TILE_SIZE, false, rpx, groundSy, zScale);
+                  this.drawNameplate(rpx, Math.round(rp.entity.position.y * TILE_SIZE - rp.z * HEIGHT_STEP) - 38, rp.name, '#38bdf8');
+                },
+              });
             }
           }
           const pe = entities.playerEntity;
@@ -415,11 +567,29 @@ export class RendererV2 {
             const pz = entities.getVisualZ(pe.id, pe.position.x, pe.position.y, world);
             const gz = entities.getGroundZ(pe.position.x, pe.position.y, world);
             const baseZ = Math.min(pz, gz);
-            const sx = pe.position.x * TILE_SIZE;
-            const groundSy = pe.position.y * TILE_SIZE - baseZ * HEIGHT_STEP;
-            (pe.anim as any).fallOffsetPx = Math.max(0, (pz - gz) * HEIGHT_STEP);
-            entities.lifeformRenderer.renderEntity(ctx, pe, TILE_SIZE, false, sx, groundSy, zScale);
+            drawables.push({
+              baselineY: pe.position.y,
+              z: pz,
+              x: pe.position.x,
+              id: `local_${pe.id}`,
+              draw: () => {
+                const sx = Math.round(pe.position.x * TILE_SIZE);
+                const groundSy = Math.round(pe.position.y * TILE_SIZE - baseZ * HEIGHT_STEP);
+                pe.anim.fallOffsetPx = Math.max(0, (pz - gz) * HEIGHT_STEP);
+                entities.lifeformRenderer.renderEntity(ctx, pe, TILE_SIZE, false, sx, groundSy, zScale);
+              },
+            });
           }
+        }
+
+        drawables.sort((a, b) => {
+          if (Math.abs(a.baselineY - b.baselineY) > 0.001) return a.baselineY - b.baselineY;
+          if (Math.abs(a.z - b.z) > 0.001) return a.z - b.z;
+          if (Math.abs(a.x - b.x) > 0.001) return a.x - b.x;
+          return a.id.localeCompare(b.id);
+        });
+        for (const item of drawables) {
+          item.draw();
         }
       }
     }
@@ -464,6 +634,111 @@ export class RendererV2 {
         return { ...pt, y: pt.y - (pz * HEIGHT_STEP) / TILE_SIZE };
       });
       entities.lifeformRenderer.renderParticles(ctx, elevatedParticles, TILE_SIZE);
+
+      // Fishing bobber & cast line
+      if (entities.fishingBobber && entities.fishingState !== 'NONE') {
+        const pe = entities.playerEntity;
+        const fx = pe.position.x * TILE_SIZE;
+        const fy = pe.position.y * TILE_SIZE - entities.player.z * HEIGHT_STEP - 14;
+        const bob = Math.sin(timeMs * 0.008) * (entities.fishingState === 'REELING' ? 3.5 : 1.5);
+        const bx = entities.fishingBobber.x * TILE_SIZE;
+        const by = entities.fishingBobber.y * TILE_SIZE - entities.fishingBobber.z * HEIGHT_STEP + bob;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.quadraticCurveTo((fx + bx) / 2, Math.min(fy, by) - 10, bx, by);
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(bx, by - 1, 2, 0, Math.PI);
+        ctx.fill();
+        if (entities.fishingState === 'REELING') {
+          ctx.font = 'bold 14px sans-serif';
+          ctx.fillStyle = '#facc15';
+          ctx.textAlign = 'center';
+          ctx.fillText('!', bx, by - 10);
+        }
+        ctx.restore();
+      }
+
+      // Speech & emote bubbles
+      if (env?.systems) {
+        for (const b of env.systems.bubbles) {
+          let bx = 0;
+          let by = 0;
+          let found = false;
+          if (b.entityKey === 'local') {
+            bx = entities.playerEntity.position.x * TILE_SIZE;
+            by = entities.playerEntity.position.y * TILE_SIZE - entities.player.z * HEIGHT_STEP - 44;
+            found = true;
+          } else {
+            const rp = entities.remotePlayers.get(b.entityKey);
+            if (rp) {
+              bx = rp.entity.position.x * TILE_SIZE;
+              by = rp.entity.position.y * TILE_SIZE - rp.z * HEIGHT_STEP - 50;
+              found = true;
+            }
+          }
+          if (found && b.text) {
+            ctx.save();
+            ctx.font = 'bold 10px Outfit, sans-serif';
+            const tw = Math.min(180, ctx.measureText(b.text).width + 14);
+            ctx.globalAlpha = Math.min(1, b.timer * 2);
+            ctx.fillStyle = 'rgba(255, 251, 235, 0.96)';
+            ctx.strokeStyle = '#78350f';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(bx - tw / 2, by - 16, tw, 18, 6);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#451a03';
+            ctx.textAlign = 'center';
+            ctx.fillText(b.text, bx, by - 4, 168);
+            ctx.restore();
+          }
+        }
+
+        // Map pings
+        for (const ping of env.systems.pings) {
+          const px = ping.x * TILE_SIZE;
+          const py = ping.y * TILE_SIZE - ping.z * HEIGHT_STEP;
+          const pulse = (timeMs * 0.004) % 1;
+          ctx.save();
+          ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - pulse) * Math.min(1, ping.timer)})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(px, py, 8 + pulse * 26, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(ping.author, px, py - 10);
+          ctx.restore();
+        }
+      }
+
+      // Floating damage / pickup texts
+      if (env?.floatingTexts) {
+        ctx.save();
+        ctx.font = 'bold 11px Outfit, sans-serif';
+        ctx.textAlign = 'center';
+        for (const ft of env.floatingTexts) {
+          const fx = ft.x * TILE_SIZE;
+          const fy = ft.y * TILE_SIZE - ft.z * HEIGHT_STEP - 24;
+          ctx.globalAlpha = Math.min(1, ft.life / ft.maxLife * 1.6);
+          ctx.fillStyle = 'rgba(0,0,0,0.65)';
+          ctx.fillText(ft.text, fx + 1, fy + 1);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, fx, fy);
+        }
+        ctx.restore();
+      }
     }
     ctx.restore();
 
@@ -500,6 +775,363 @@ export class RendererV2 {
     if (env && !debug.showUnderground) {
       this.drawEnvironmentAtmosphere(world, cam, timeMs, entities, env, minX, maxX, minY, maxY);
     }
+  }
+
+  private computeSunState(gameMinutes: number, weather: WeatherType) {
+    const hour = ((gameMinutes / 60) % 24 + 24) % 24;
+    const isNight = hour >= 20 || hour < 5;
+    let weatherMul = 1.0;
+    if (weather === 'overcast') weatherMul = 0.55;
+    else if (weather === 'rain') weatherMul = 0.35;
+    else if (weather === 'storm') weatherMul = 0.25;
+
+    if (isNight) {
+      const sunDX = 0.62;
+      const sunDY = 0.78;
+      return {
+        sunDX,
+        sunDY,
+        sunSlope: 0.78,
+        shearX: sunDX * 0.55,
+        scaleY: sunDY * 0.55,
+        alpha: 0.16 * weatherMul,
+        isNight: true,
+      };
+    }
+
+    // Daylight arc: 5:00 (sunrise East, t=0) -> 12:30 (noon, t=0.5) -> 20:00 (sunset West, t=1)
+    const t = Math.max(0, Math.min(1, (hour - 5) / 15));
+    const elev = Math.sin(t * Math.PI); // 0 at horizon, 1 at high noon
+    // Shadow points WEST-SOUTH in morning (sunDX < 0, sunDY > 0)
+    //        -> SOUTH at noon (sunDX = 0, sunDY > 0)
+    //        -> EAST-SOUTH at sunset (sunDX > 0, sunDY > 0)
+    const rawX = (t - 0.5) * 2.2; // -1.1 .. +1.1
+    const rawY = 0.58 + elev * 0.35;
+    const len = Math.hypot(rawX, rawY) || 1;
+    const sunDX = rawX / len;
+    const sunDY = rawY / len;
+
+    // Slope (Z-drop per tile): calibrated so even a 1-block-high platform (dZ = 1)
+    // casts a visible proportional shadow all day:
+    //   sunrise/sunset (elev=0): 0.34 -> 1-block shadow ~2.9 tiles
+    //   mid-morning (elev=0.6):  0.80 -> 1-block shadow ~1.25 tiles
+    //   high noon (elev=1.0):    1.12 -> 1-block shadow ~0.89 tiles
+    const sunSlope = 0.34 + elev * 0.78;
+    // Projection length factor for sprite silhouettes (longer at low sun, shorter at noon)
+    const projLen = 0.34 + (1 - elev) * 0.36;
+    const shearX = sunDX * projLen;
+    const scaleY = sunDY * projLen;
+    const dayFade = Math.min(1, elev * 2.2);
+
+    return {
+      sunDX,
+      sunDY,
+      sunSlope,
+      shearX,
+      scaleY,
+      alpha: 0.34 * dayFade * weatherMul,
+      isNight: false,
+    };
+  }
+
+  private computePointSunShadow(
+    originTx: number,
+    originTy: number,
+    sampleX: number,
+    sampleY: number,
+    curZ: number,
+    world: WorldV2,
+  ): number {
+    const { sunDX, sunDY, sunSlope } = this.sunState;
+    const maxDist = 5.5;
+    const stepSize = 0.5;
+    let bestStrength = 0;
+
+    // March from the sub-tile quadrant point toward the sun (-sunDX, -sunDY).
+    // With quadrant offsets (0.25 / 0.75), a 0.5-tile step immediately exits the
+    // tile edge (no skipped 1.0-tile dead zone!), catching 1-block platforms at all hours.
+    for (let dist = stepSize; dist <= maxDist; dist += stepSize) {
+      const wx = sampleX - sunDX * dist;
+      const wy = sampleY - sunDY * dist;
+      const nx = Math.floor(wx);
+      const ny = Math.floor(wy);
+      if (nx === originTx && ny === originTy) continue;
+      const nCell = world.getTerrainCell(nx, ny);
+      if (!nCell) continue;
+      const nInfo = this.getColumnRenderInfo(nx, ny, nCell, world);
+      const extraH = nInfo.topBlock && !BLOCK_DEFS[nInfo.topBlock.type].walkableTop ? 0.35 : 0;
+      const h = nInfo.effCurZ + extraH;
+      const heightDiff = h - curZ;
+      if (heightDiff <= 0.05) continue;
+
+      const shadowThreshold = dist * sunSlope;
+      if (heightDiff > shadowThreshold) {
+        const coverage = Math.min(1, (heightDiff - shadowThreshold) * 1.4 + 0.45);
+        const distFade = Math.max(0.32, 1 - dist / (maxDist + 2.5));
+        const s = coverage * distFade;
+        if (s > bestStrength) bestStrength = s;
+        if (bestStrength > 0.9) return bestStrength;
+      }
+    }
+    return bestStrength;
+  }
+
+  private getCleanTreeFrame(
+    cacheKey: string,
+    src: HTMLImageElement,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+  ): HTMLCanvasElement {
+    const cached = this.cleanTreeFrameCache.get(cacheKey);
+    if (cached) return cached;
+    const c = document.createElement('canvas');
+    c.width = sw;
+    c.height = sh;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+    const imgData = ctx.getImageData(0, 0, sw, sh);
+    const d = imgData.data;
+    // Strip old baked semi-transparent drop shadows (alpha 49, 127, 135) while keeping crisp pixels (alpha 255)
+    for (let i = 3; i < d.length; i += 4) {
+      if (d[i] < 250) d[i] = 0;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    this.cleanTreeFrameCache.set(cacheKey, c);
+    return c;
+  }
+
+  private getSilhouetteCanvas(
+    cacheKey: string,
+    src: HTMLCanvasElement | HTMLImageElement,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+  ): HTMLCanvasElement | null {
+    const cached = this.silhouetteCache.get(cacheKey);
+    if (cached) return cached;
+    if (sw <= 0 || sh <= 0) return null;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sw));
+    c.height = Math.max(1, Math.round(sh));
+    const sctx = c.getContext('2d');
+    if (!sctx) return null;
+    sctx.imageSmoothingEnabled = false;
+    sctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    sctx.globalCompositeOperation = 'source-in';
+    sctx.fillStyle = '#0f193a';
+    sctx.fillRect(0, 0, c.width, c.height);
+    this.silhouetteCache.set(cacheKey, c);
+    return c;
+  }
+
+  private drawPropShadowOnly(prop: PropRecord): void {
+    const noShadowTypes = new Set(["river_stone", "lily_pad", "wheat", "ruin_steps", "fence", "bush"]);
+    if (noShadowTypes.has(prop.type) || this.sunState.alpha <= 0.02) return;
+
+    const px = prop.x * TILE_SIZE;
+    const py = prop.y * TILE_SIZE - prop.z * HEIGHT_STEP;
+    const drawW = (prop.w / 16) * TILE_SIZE;
+    const drawH = (prop.h / 16) * TILE_SIZE;
+    const drawX = px + TILE_SIZE * 0.5 - drawW * prop.anchorX;
+    const isTree = prop.type.includes("tree") || prop.type === "conifer";
+
+    const weatherGust = this.currentWeather === 'storm' ? 2.8 : this.currentWeather === 'rain' ? 1.8 : this.currentWeather === 'overcast' ? 1.3 : 0.85;
+    const treeState = isTree && this.currentSystems ? this.currentSystems.trees.get(prop.id) : undefined;
+    const shakeX = treeState && treeState.shakeTimer > 0 ? Math.sin(treeState.shakeTimer * 55) * 3.5 : 0;
+    const fallAngle = treeState && treeState.fallTimer > 0 ? (1 - treeState.fallTimer / 0.55) * (Math.PI * 0.46) * treeState.fallDir : 0;
+    const swayShear = isTree
+      ? Math.sin(performance.now() * 0.0018 * weatherGust + prop.x * 0.7 + prop.y * 0.3) * 0.028 * weatherGust
+      : 0;
+
+    const variantCanvas = this.assets.getVariantCanvas(prop.spriteId);
+    if (variantCanvas) {
+      const vh = isTree ? drawW * (variantCanvas.height / variantCanvas.width) : drawH;
+      const vy = py + TILE_SIZE * 0.5 - vh * prop.anchorY;
+      this.drawSkewedSilhouetteShadow(
+        `var_${prop.spriteId}`,
+        variantCanvas,
+        0,
+        0,
+        variantCanvas.width,
+        variantCanvas.height,
+        drawX + drawW * 0.5 + shakeX,
+        vy + vh * 0.9,
+        drawW,
+        vh,
+        swayShear,
+        fallAngle,
+      );
+      return;
+    }
+
+    const crop = this.assets.getCrop(prop.spriteId);
+    if (crop) {
+      const img = this.assets.getImage(crop.img);
+      if (img) {
+        let sx = crop.x;
+        if (crop.img === "conifer1" || crop.img === "conifer2") {
+          const phase = Math.abs(Math.floor(prop.x * 3 + prop.y * 7));
+          const animFrame = (Math.floor(performance.now() / 250) + phase) % 4;
+          sx = animFrame * crop.w;
+        }
+        const ch = isTree ? drawW * (crop.h / crop.w) : drawH;
+        const cy = py + TILE_SIZE * 0.5 - ch * prop.anchorY;
+        const isStrippedTree = crop.img === "conifer1" || crop.img === "conifer2";
+        const srcFrame = isStrippedTree
+          ? this.getCleanTreeFrame(`clean_${crop.img}_${sx}`, img, sx, crop.y, crop.w, crop.h)
+          : img;
+        // Offset round-canopy tree (conifer1) shadow half a block UP to sit right beneath its trunk base
+        const shadowOffsetY = crop.img === "conifer1" ? -TILE_SIZE * 0.5 : 0;
+        this.drawSkewedSilhouetteShadow(
+          `crop_${prop.spriteId}_${sx}`,
+          srcFrame,
+          isStrippedTree ? 0 : sx,
+          isStrippedTree ? 0 : crop.y,
+          crop.w,
+          crop.h,
+          drawX + drawW * 0.5 + shakeX,
+          cy + ch * 0.9 + shadowOffsetY,
+          drawW,
+          ch,
+          swayShear,
+          fallAngle,
+        );
+      }
+    }
+  }
+
+  private drawSkewedSilhouetteShadow(
+    cacheKey: string,
+    src: HTMLCanvasElement | HTMLImageElement,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    pivotX: number,
+    pivotY: number,
+    drawW: number,
+    drawH: number,
+    swayShear = 0,
+    fallAngle = 0,
+  ): void {
+    if (this.sunState.alpha <= 0.02) return;
+    const sil = this.getSilhouetteCanvas(cacheKey, src, sx, sy, sw, sh);
+    if (!sil) return;
+    const { ctx } = this;
+    const { shearX, scaleY, alpha } = this.sunState;
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.42, alpha * 0.95);
+    // Project sprite silhouette onto ground plane anchored firmly at trunk/base pivot.
+    // Because sprite pixels sit at y <= 0, negating (c, d) projects the top (y = -H)
+    // to (+shearX * H, +scaleY * H), matching (sunDX, sunDY) of terrain shadows 1:1!
+    ctx.translate(pivotX, pivotY);
+    ctx.transform(1, 0, -(shearX + swayShear), -scaleY, 0, 0);
+    if (fallAngle !== 0) ctx.rotate(fallAngle);
+    ctx.drawImage(sil, -drawW * 0.5, -drawH * 0.9, drawW, drawH);
+    ctx.restore();
+  }
+
+  private drawWorldDrop(d: WorldDrop, timeMs: number): void {
+    const { ctx } = this;
+    const bob = Math.sin(timeMs * 0.005 + d.id) * 2.5;
+    const sx = Math.round(d.x * TILE_SIZE);
+    const sy = Math.round(d.y * TILE_SIZE - d.z * HEIGHT_STEP);
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2, 5, 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const def = ITEM_DEFS[d.itemId];
+    const color = def?.category === 'food' ? '#f59e0b' : def?.category === 'seed' ? '#22c55e' : def?.category === 'material' ? '#94a3b8' : '#38bdf8';
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(sx - 5, sy - 9 + bob, 10, 10, 2);
+    ctx.fill();
+    ctx.stroke();
+    if (d.count > 1) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(d.count), sx, sy - 1 + bob);
+    }
+  }
+
+  private drawStandingCrop(x: number, y: number, z: number, timeMs: number): void {
+    const { ctx } = this;
+    const cropTypes = [
+      'crop_carrot',
+      'crop_wheat',
+      'crop_potato',
+      'crop_pumpkin',
+      'crop_cabbage',
+      'crop_cauliflower',
+      'crop_kale',
+      'crop_parsnip',
+      'crop_radish',
+      'crop_beetroot',
+      'crop_sunflower',
+    ];
+    const plotHash = Math.abs(Math.floor(x / 5) * 73856093 ^ Math.floor(y / 5) * 19349663);
+    const cropKey = cropTypes[plotHash % cropTypes.length];
+    const cropImg = this.assets.getStrip(cropKey) || this.assets.getVariantCanvas('wheat_crop_sprite');
+    if (!cropImg || cropImg.width <= 0) return;
+
+    const px = x * TILE_SIZE;
+    const py = y * TILE_SIZE - z * HEIGHT_STEP;
+    const cScale = (TILE_SIZE / 16) * 1.15;
+    const cw = Math.round(cropImg.width * cScale);
+    const ch = Math.round(cropImg.height * cScale);
+    const baseX = Math.round(px + TILE_SIZE * 0.5);
+    const baseY = Math.round(py + TILE_SIZE * 0.88);
+    const gust = this.currentWeather === 'storm' ? 2.6 : this.currentWeather === 'rain' ? 1.7 : 0.8;
+    const sway = Math.sin(timeMs * 0.0024 * gust + x * 0.9 + y * 0.5) * 0.045 * gust;
+
+    ctx.save();
+    ctx.translate(baseX, baseY);
+    ctx.transform(1, 0, sway, 1, 0, 0);
+    ctx.drawImage(cropImg, -cw / 2, -ch, cw, ch);
+    ctx.restore();
+  }
+
+  private drawCropPlot(plot: { x: number; y: number; z: number; crop: string; stage: number; watered: boolean }): void {
+    const { ctx } = this;
+    const px = plot.x * TILE_SIZE;
+    const py = plot.y * TILE_SIZE - plot.z * HEIGHT_STEP;
+    if (plot.watered) {
+      ctx.fillStyle = "rgba(30, 15, 5, 0.36)";
+      ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+    }
+    const colors = ['#713f12', '#65a30d', '#4d7c0f', '#16a34a', '#ca8a04', '#facc15'];
+    const h = 4 + plot.stage * 3;
+    ctx.fillStyle = colors[Math.min(5, Math.max(0, plot.stage))];
+    ctx.fillRect(px + 10, py + 24 - h, 4, h);
+    ctx.fillRect(px + 18, py + 24 - h, 4, h);
+    if (plot.stage >= 5) {
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(px + 16, py + 22 - h, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawNameplate(x: number, y: number, name: string, color = '#ffffff'): void {
+    const { ctx } = this;
+    ctx.save();
+    ctx.font = 'bold 9.5px Outfit, sans-serif';
+    const w = ctx.measureText(name).width + 10;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - 11, w, 13, 4);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.fillText(name, x, y - 1);
+    ctx.restore();
   }
 
   private drawEnvironmentAtmosphere(
@@ -604,6 +1236,19 @@ export class RendererV2 {
           }
         }
       }
+      // Also emit warm light pools from player-placed lanterns, torches, campfires, furnaces, and windows!
+      for (let ty = minY; ty <= maxY; ty++) {
+        for (let tx = minX; tx <= maxX; tx++) {
+          const tz = world.blockMap.getColumnTopZ(tx, ty);
+          if (tz < 0) continue;
+          const b = world.blockMap.getBlock(tx, ty, tz);
+          if (b && (b.type === 'torch' || b.type === 'lantern' || b.type === 'campfire' || b.type === 'furnace' || b.type === 'window_wall')) {
+            const pt = worldToScreen(tx + 0.5, ty + 0.5, tz + 1);
+            const r = b.type === 'campfire' ? 165 : b.type === 'window_wall' ? 95 : 135;
+            punchLight(pt.sx, pt.sy - 6 * cam.zoom, r * cam.zoom * flicker);
+          }
+        }
+      }
 
       ctx.save();
       ctx.drawImage(this.lightCanvas, 0, 0);
@@ -638,6 +1283,34 @@ export class RendererV2 {
       }
       ctx.restore();
     }
+
+    // 3. Off-screen teammate direction indicators
+    if (entities && entities.remotePlayers.size > 0) {
+      const margin = 36;
+      for (const rp of entities.remotePlayers.values()) {
+        const sx = (rp.entity.position.x * TILE_SIZE - cam.x) * cam.zoom + canvas.width / 2;
+        const sy = (rp.entity.position.y * TILE_SIZE - rp.z * HEIGHT_STEP - cam.y) * cam.zoom + canvas.height / 2;
+        if (sx < 0 || sx > canvas.width || sy < 0 || sy > canvas.height) {
+          const ang = Math.atan2(sy - canvas.height / 2, sx - canvas.width / 2);
+          const ax = Math.max(margin, Math.min(canvas.width - margin, canvas.width / 2 + Math.cos(ang) * (canvas.width * 0.42)));
+          const ay = Math.max(margin, Math.min(canvas.height - margin, canvas.height / 2 + Math.sin(ang) * (canvas.height * 0.42)));
+          const dist = Math.round(Math.hypot(rp.entity.position.x - entities.player.x, rp.entity.position.y - entities.player.y));
+          ctx.save();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(ax - 28, ay - 12, 56, 24, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 9.5px Outfit, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${rp.name.slice(0, 6)} ${dist}m`, ax, ay + 3);
+          ctx.restore();
+        }
+      }
+    }
   }
 
   private drawColumnTopFace(
@@ -652,6 +1325,7 @@ export class RendererV2 {
     cell: TerrainCell,
     world: WorldV2,
   ): void {
+    const { ctx } = this;
     const isPlayerBlock = topBlock?.source === "player";
 
     if (blockType === "dirt_path") {
@@ -702,6 +1376,58 @@ export class RendererV2 {
       this.drawConnectedWall(px, py, x, y, topZ, blockType, world);
     } else if (blockType === "roof_tile") {
       this.drawSpriteOrFallback("roof_terracotta", px, py, "#b91c1c");
+    } else if (blockType === "fence_gate_closed" || blockType === "fence_gate_open") {
+      this.drawNaturalGround(px, py, x, y, cell, "grass");
+      ctx.fillStyle = "#4a270c";
+      ctx.fillRect(px + 2, py + 7, 5, 18);
+      ctx.fillRect(px + 25, py + 7, 5, 18);
+      if (blockType === "fence_gate_closed") {
+        ctx.fillStyle = "#b37a46";
+        ctx.fillRect(px + 7, py + 10, 18, 4);
+        ctx.fillRect(px + 7, py + 18, 18, 4);
+        ctx.fillStyle = "#eab308";
+        ctx.fillRect(px + 20, py + 14, 3, 3);
+      } else {
+        ctx.fillStyle = "#b37a46";
+        ctx.fillRect(px + 4, py + 2, 4, 14);
+      }
+    } else if (blockType === "furnace") {
+      this.drawNaturalGround(px, py, x, y, cell, "stone");
+      ctx.fillStyle = "#44403c";
+      ctx.fillRect(px + 4, py + 4, 24, 24);
+      ctx.fillStyle = "#292524";
+      ctx.fillRect(px + 9, py + 13, 14, 12);
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(px + 12, py + 17, 8, 6);
+    } else if (blockType === "campfire") {
+      this.drawNaturalGround(px, py, x, y, cell, "dirt");
+      ctx.fillStyle = "#7c2d12";
+      ctx.fillRect(px + 8, py + 18, 16, 4);
+      ctx.fillRect(px + 12, py + 14, 8, 12);
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(px + 11, py + 10, 10, 9);
+      ctx.fillStyle = "#fde047";
+      ctx.fillRect(px + 14, py + 12, 4, 5);
+    } else if (blockType === "torch") {
+      this.drawNaturalGround(px, py, x, y, cell, "grass");
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(px + 14, py + 12, 4, 14);
+      ctx.fillStyle = "#fde047";
+      ctx.fillRect(px + 13, py + 7, 6, 6);
+    } else if (blockType === "anvil") {
+      this.drawNaturalGround(px, py, x, y, cell, "stone");
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(px + 7, py + 18, 18, 7);
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(px + 5, py + 10, 22, 8);
+    } else if (blockType === "signpost") {
+      this.drawNaturalGround(px, py, x, y, cell, "grass");
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(px + 14, py + 14, 4, 13);
+      ctx.fillStyle = "#c08457";
+      ctx.fillRect(px + 6, py + 6, 20, 11);
+      ctx.fillStyle = "#5e3c23";
+      ctx.fillRect(px + 8, py + 10, 16, 1.5);
     } else if (blockType === "fence") {
       const under = world.blockMap.getBlock(x, y, topZ - 1);
       if (under?.type === "stone_floor" || under?.type === "stone") {
@@ -1265,33 +1991,8 @@ export class RendererV2 {
       ctx.fill();
     }
 
-    // 3. Optional crop sprite ONLY when blockType === 'wheat_crop' (11 crop types from CropGenerator)
-    if (hasCrop) {
-      const cropTypes = [
-        'crop_carrot',
-        'crop_wheat',
-        'crop_potato',
-        'crop_pumpkin',
-        'crop_cabbage',
-        'crop_cauliflower',
-        'crop_kale',
-        'crop_parsnip',
-        'crop_radish',
-        'crop_beetroot',
-        'crop_sunflower',
-      ];
-      const plotHash = Math.abs(Math.floor(x / 5) * 73856093 ^ Math.floor(y / 5) * 19349663);
-      const cropKey = cropTypes[plotHash % cropTypes.length];
-      const cropImg = this.assets.getStrip(cropKey) || this.assets.getVariantCanvas('wheat_crop_sprite');
-      if (cropImg && cropImg.width > 0) {
-        const cScale = (TILE_SIZE / 16) * 1.15;
-        const cw = Math.round(cropImg.width * cScale);
-        const ch = Math.round(cropImg.height * cScale);
-        const cx = Math.round(px + (TILE_SIZE - cw) / 2);
-        const cy = Math.round(py + TILE_SIZE * 0.90 - ch);
-        ctx.drawImage(cropImg, cx, cy, cw, ch);
-      }
-    }
+    // Crop plant sprite is rendered in the depth-sorted drawables pass so entities walk behind/in front naturally!
+    void hasCrop;
   }
 
   // ----------------------------------------------------
@@ -2040,26 +2741,37 @@ export class RendererV2 {
       }
     }
 
-    const windSway = isTree
-      ? Math.sin(performance.now() * 0.0018 + prop.x * 0.7 + prop.y * 0.3) * 1.2
+    const weatherGust = this.currentWeather === 'storm' ? 2.8 : this.currentWeather === 'rain' ? 1.8 : this.currentWeather === 'overcast' ? 1.3 : 0.85;
+    const treeState = isTree && this.currentSystems ? this.currentSystems.trees.get(prop.id) : undefined;
+    const shakeX = treeState && treeState.shakeTimer > 0 ? Math.sin(treeState.shakeTimer * 55) * 3.5 : 0;
+    const fallAngle = treeState && treeState.fallTimer > 0 ? (1 - treeState.fallTimer / 0.55) * (Math.PI * 0.46) * treeState.fallDir : 0;
+    const shear = isTree
+      ? Math.sin(performance.now() * 0.0018 * weatherGust + prop.x * 0.7 + prop.y * 0.3) * 0.028 * weatherGust
       : 0;
     const playerBehindTree =
       isTree &&
-      this.currentPlayerPos &&
-      this.currentPlayerPos.y < prop.y + 0.3 &&
-      this.currentPlayerPos.y > prop.y - 3.6 &&
-      Math.abs(this.currentPlayerPos.x - (prop.x + 0.5)) < 1.8;
-    if (playerBehindTree) {
-      ctx.save();
-      ctx.globalAlpha = 0.45;
-    }
+      this.playerPositions.some(
+        (pp) => pp.y < prop.y + 0.3 && pp.y > prop.y - 3.6 && Math.abs(pp.x - (prop.x + 0.5)) < 1.8
+      );
 
-    // 2. Check procedural variant canvas first
+    // 2. Check procedural variant canvas first (canopy-only shear pinned to trunk base!)
     if (variantCanvas) {
       const vh = isTree ? drawW * (variantCanvas.height / variantCanvas.width) : drawH;
       const vy = py + TILE_SIZE * 0.5 - vh * prop.anchorY;
-      ctx.drawImage(variantCanvas, drawX + windSway, vy, drawW, vh);
-      if (playerBehindTree) ctx.restore();
+      const basePivotX = drawX + drawW * 0.5;
+      const basePivotY = vy + vh * 0.9;
+
+      ctx.save();
+      if (playerBehindTree) ctx.globalAlpha = 0.45;
+      if (isTree) {
+        ctx.translate(basePivotX + shakeX, basePivotY);
+        if (fallAngle !== 0) ctx.rotate(fallAngle);
+        ctx.transform(1, 0, shear, 1, 0, 0);
+        ctx.drawImage(variantCanvas, -drawW * 0.5, -vh * 0.9, drawW, vh);
+      } else {
+        ctx.drawImage(variantCanvas, drawX, vy, drawW, vh);
+      }
+      ctx.restore();
       return;
     }
 
@@ -2086,18 +2798,26 @@ export class RendererV2 {
         }
         const ch = isTree ? drawW * (crop.h / crop.w) : drawH;
         const cy = py + TILE_SIZE * 0.5 - ch * prop.anchorY;
-        ctx.drawImage(
-          img,
-          sx,
-          crop.y,
-          crop.w,
-          crop.h,
-          drawX + windSway,
-          cy,
-          drawW,
-          ch,
-        );
-        if (playerBehindTree) ctx.restore();
+
+        ctx.save();
+        if (playerBehindTree) ctx.globalAlpha = 0.45;
+        if (isTree) {
+          const basePivotX = drawX + drawW * 0.5;
+          const basePivotY = cy + ch * 0.9;
+          ctx.translate(basePivotX + shakeX, basePivotY);
+          if (fallAngle !== 0) ctx.rotate(fallAngle);
+          ctx.transform(1, 0, shear, 1, 0, 0);
+          const isStrippedTree = crop.img === "conifer1" || crop.img === "conifer2";
+          if (isStrippedTree) {
+            const clean = this.getCleanTreeFrame(`clean_${crop.img}_${sx}`, img, sx, crop.y, crop.w, crop.h);
+            ctx.drawImage(clean, -drawW * 0.5, -ch * 0.9, drawW, ch);
+          } else {
+            ctx.drawImage(img, sx, crop.y, crop.w, crop.h, -drawW * 0.5, -ch * 0.9, drawW, ch);
+          }
+        } else {
+          ctx.drawImage(img, sx, crop.y, crop.w, crop.h, drawX, cy, drawW, ch);
+        }
+        ctx.restore();
 
         // Chimney smoke rising above houses & smithy forges (30-frame strip)
         if (prop.type === "house" || prop.spriteId === "sunnyside_forge") {

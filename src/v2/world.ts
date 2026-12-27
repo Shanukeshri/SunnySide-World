@@ -80,6 +80,7 @@ export class WorldV2 {
   public chunks = new Map<string, ChunkData>();
   public structures = new Map<string, StructureRecord>();
   public props = new Map<string, PropRecord>();
+  public removedProps = new Set<string>();
 
   constructor(seed = 'minecraft-rpg-world', flatMode = false, testHeightsMode = false) {
     this.seed = seed;
@@ -99,6 +100,44 @@ export class WorldV2 {
     this.chunks.clear();
     this.structures.clear();
     this.props.clear();
+    this.removedProps.clear();
+  }
+
+  public removeProp(propId: string, recordRemoved = true): PropRecord | null {
+    const prop = this.props.get(propId);
+    if (!prop) return null;
+    this.props.delete(propId);
+    const cx = Math.floor(prop.x / CHUNK_SIZE);
+    const cy = Math.floor(prop.y / CHUNK_SIZE);
+    const chunk = this.chunks.get(chunkKey(cx, cy));
+    if (chunk) {
+      const idx = chunk.props.findIndex((p) => p.id === propId);
+      if (idx >= 0) chunk.props.splice(idx, 1);
+    }
+    if (recordRemoved) {
+      this.removedProps.add(propId);
+    }
+    return prop;
+  }
+
+  public getPropsInBounds(minX: number, maxX: number, minY: number, maxY: number): PropRecord[] {
+    const result: PropRecord[] = [];
+    const cMinX = Math.floor(minX / CHUNK_SIZE);
+    const cMaxX = Math.floor(maxX / CHUNK_SIZE);
+    const cMinY = Math.floor(minY / CHUNK_SIZE);
+    const cMaxY = Math.floor(maxY / CHUNK_SIZE);
+    for (let cy = cMinY; cy <= cMaxY; cy++) {
+      for (let cx = cMinX; cx <= cMaxX; cx++) {
+        const chunk = this.chunks.get(chunkKey(cx, cy));
+        if (!chunk) continue;
+        for (const prop of chunk.props) {
+          if (prop.x >= minX && prop.x <= maxX && prop.y >= minY && prop.y <= maxY) {
+            result.push(prop);
+          }
+        }
+      }
+    }
+    return result;
   }
 
   ensureChunksAround(centerTileX: number, centerTileY: number, radiusChunks = 2): void {
@@ -194,7 +233,7 @@ export class WorldV2 {
       this.flatMode
     );
 
-    const chunkProps = [...featureProps, ...floraProps];
+    const chunkProps = [...featureProps, ...floraProps].filter((p) => !this.removedProps.has(p.id));
     for (const p of chunkProps) {
       this.props.set(p.id, p);
     }
@@ -242,20 +281,47 @@ export class WorldV2 {
           : 1;
     const deltaZ = toZ - fromZ;
 
-    // Solid non-walkable obstacle on destination top (walls, fences, closed doors, roofs, furniture)
+    // Solid non-walkable obstacle on destination top (walls, closed doors)
     const toTopZ = this.blockMap.getColumnTopZ(toX, toY);
     const toTopBlock = toTopZ >= 0 ? this.blockMap.getBlock(toX, toY, toTopZ) : undefined;
-    if (toTopBlock && !BLOCK_DEFS[toTopBlock.type].walkableTop) {
+    const toDef = toTopBlock ? BLOCK_DEFS[toTopBlock.type] : undefined;
+    if (toDef && !toDef.walkableTop) {
       return { walkable: false, reason: 'cliff_wall', fromZ, toZ, deltaZ };
     }
 
+    // Prevent diagonal corner clipping between two touching fences/walls
+    if (fromX !== toX && fromY !== toY) {
+      const side1Z = this.blockMap.getColumnTopZ(toX, fromY);
+      const side2Z = this.blockMap.getColumnTopZ(fromX, toY);
+      const s1b = side1Z >= 0 ? this.blockMap.getBlock(toX, fromY, side1Z) : undefined;
+      const s2b = side2Z >= 0 ? this.blockMap.getBlock(fromX, toY, side2Z) : undefined;
+      const s1Blocks = s1b && (!BLOCK_DEFS[s1b.type].walkableTop || BLOCK_DEFS[s1b.type].requireJumpToEnter);
+      const s2Blocks = s2b && (!BLOCK_DEFS[s2b.type].walkableTop || BLOCK_DEFS[s2b.type].requireJumpToEnter);
+      if (s1Blocks && s2Blocks) {
+        return { walkable: false, reason: 'cliff_wall', fromZ, toZ, deltaZ };
+      }
+    }
+
+    // Standable elevated block (fence, gate, table, chest, workbench, roof):
+    // Walking from ground requires Jump (Space) to vault on top; walking along connected tops is flat!
+    if (toDef && toDef.requireJumpToEnter) {
+      const fromTopZ = this.blockMap.getColumnTopZ(fromX, fromY);
+      const fromTopBlock = fromTopZ >= 0 ? this.blockMap.getBlock(fromX, fromY, fromTopZ) : undefined;
+      const alreadyElevated = Boolean(fromTopBlock && BLOCK_DEFS[fromTopBlock.type].requireJumpToEnter);
+      if (alreadyElevated && Math.abs(deltaZ) <= 1.0) {
+        return { walkable: true, reason: 'flat', fromZ, toZ, deltaZ };
+      }
+      if (deltaZ > 0.05) {
+        return { walkable: true, reason: 'step_up', fromZ, toZ, deltaZ };
+      }
+    }
+
     // Check if cliff ladder or bridge exists to connect levels/water
-    const fromBlock = this.blockMap.getBlock(fromX, fromY, Math.max(0, fromZ - 1));
-    const toBlock = this.blockMap.getBlock(toX, toY, Math.max(0, toZ - 1));
+    const fromBlock = this.blockMap.getBlock(fromX, fromY, Math.max(0, Math.floor(fromZ) - 1));
+    const toBlock = this.blockMap.getBlock(toX, toY, Math.max(0, Math.floor(toZ) - 1));
     const ladderBlock =
-      this.blockMap.getBlock(fromX, fromY, fromZ) ||
-      this.blockMap.getBlock(toX, toY, toZ) ||
-      this.blockMap.getBlock(toX, toY, fromZ);
+      this.blockMap.getBlock(fromX, fromY, Math.floor(fromZ)) ||
+      this.blockMap.getBlock(toX, toY, Math.floor(toZ));
 
     if (
       fromBlock?.type === 'cliff_ladder' ||
@@ -278,14 +344,14 @@ export class WorldV2 {
       return { walkable: false, reason: 'deep_water', fromZ, toZ, deltaZ };
     }
 
-    // Check height difference
-    if (deltaZ === 0) {
+    // Check height difference (supports fractional fence/table heights cleanly)
+    if (Math.abs(deltaZ) <= 0.15) {
       return { walkable: true, reason: 'flat', fromZ, toZ, deltaZ };
     }
-    if (deltaZ === 1) {
+    if (deltaZ > 0.15 && deltaZ <= 1.05) {
       return { walkable: true, reason: 'step_up', fromZ, toZ, deltaZ };
     }
-    if (deltaZ === -1) {
+    if (deltaZ < -0.15 && deltaZ >= -1.05) {
       return { walkable: true, reason: 'step_down', fromZ, toZ, deltaZ };
     }
 
