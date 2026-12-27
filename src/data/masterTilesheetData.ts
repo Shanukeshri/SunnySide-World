@@ -3,7 +3,7 @@
  * Contains pixel-perfect coordinates for ALL game assets on master_tilesheet.png
  */
 
-export const MASTER_TILESHEET_PATH = '/master_tilesheet.png';
+export const MASTER_TILESHEET_PATH = '/master_tilesheet.webp';
 export const MASTER_TILESHEET_WIDTH = 4096;
 export const MASTER_TILESHEET_HEIGHT = 4096;
 

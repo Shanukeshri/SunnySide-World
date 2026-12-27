@@ -107,7 +107,7 @@ class SoundSynthesizer {
   public startBgm() {
     if (typeof window === "undefined") return;
     if (!this.bgmAudio) {
-      this.bgmAudio = new Audio("/audio/bgm.wav");
+      this.bgmAudio = new Audio("/audio/bgm.mp3");
       this.bgmAudio.loop = true;
       this.bgmAudio.volume = this.enabled ? this.BGM_BASE_VOLUME * this.masterVolume * this.musicVolume : 0;
     }
