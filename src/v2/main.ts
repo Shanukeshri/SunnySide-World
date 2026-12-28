@@ -1210,12 +1210,18 @@ async function bootstrapV2(): Promise<void> {
 
     try {
       if (typeof el.requestFullscreen === 'function') {
-        return el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions).catch(() => {
-          return el.requestFullscreen().catch(() => {});
-        });
+        return el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+          .then(() => tryLockLandscape())
+          .catch(() => {
+            return el.requestFullscreen()
+              .then(() => tryLockLandscape())
+              .catch(() => {});
+          });
       }
       if (typeof el.webkitRequestFullscreen === 'function') {
-        return Promise.resolve(el.webkitRequestFullscreen()).catch(() => {});
+        return Promise.resolve(el.webkitRequestFullscreen())
+          .then(() => tryLockLandscape())
+          .catch(() => {});
       }
     } catch {
       // Blocked until user gesture or unsupported (e.g., iOS Safari non-standalone)
@@ -1247,7 +1253,7 @@ async function bootstrapV2(): Promise<void> {
     const onFirstGesture = (ev: Event) => {
       if (userExitedFullscreen || getFullscreenElement()) return;
       const target = ev.target as HTMLElement | null;
-      if (target?.closest?.('#btn-toggle-fullscreen')) return;
+      if (target?.closest?.('#btn-toggle-fullscreen, #mob-rotate-dismiss-btn')) return;
       void requestAppFullscreen().then(() => {
         if (getFullscreenElement()) {
           window.removeEventListener('pointerdown', onFirstGesture, true);
@@ -1261,9 +1267,70 @@ async function bootstrapV2(): Promise<void> {
     window.addEventListener('touchend', onFirstGesture, true);
   }
 
+  function tryLockLandscape(): void {
+    if (!isMobilePhone()) return;
+    try {
+      const ori = (screen as Screen & { orientation?: { lock?: (mode: string) => Promise<void> } }).orientation;
+      if (ori && typeof ori.lock === 'function') {
+        ori.lock('landscape').catch(() => {
+          // Requires fullscreen or unsupported (e.g. iOS Safari)
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  // Phone-only rotate-to-landscape overlay (shown only while a phone is held in portrait)
+  let rotateOverlayDismissed = false;
+  const rotateOverlay = document.createElement('div');
+  rotateOverlay.id = 'v2-rotate-overlay';
+  rotateOverlay.className = 'hidden';
+  rotateOverlay.innerHTML = `
+    <div class="mob-rotate-icon" aria-hidden="true"></div>
+    <h2 class="mob-rotate-title">Play in Landscape Fullscreen</h2>
+    <p class="mob-rotate-sub">Tap below or rotate your phone sideways for the full game view and controls.</p>
+    <button id="mob-rotate-enter-btn" class="mob-rotate-btn" type="button">Enter Fullscreen Landscape</button>
+    <button id="mob-rotate-dismiss-btn" class="mob-rotate-dismiss" type="button">Continue anyway</button>
+  `;
+  document.body.appendChild(rotateOverlay);
+
+  function updateRotateOverlay(): void {
+    const isPortrait = window.innerHeight > window.innerWidth;
+    const shouldShow = isMobilePhone() && isPortrait && !rotateOverlayDismissed;
+    rotateOverlay.classList.toggle('hidden', !shouldShow);
+  }
+
+  document.getElementById('mob-rotate-enter-btn')?.addEventListener('click', () => {
+    userExitedFullscreen = false;
+    void requestAppFullscreen().then(() => {
+      tryLockLandscape();
+      updateRotateOverlay();
+    });
+  });
+  document.getElementById('mob-rotate-dismiss-btn')?.addEventListener('click', () => {
+    rotateOverlayDismissed = true;
+    rotateOverlay.classList.add('hidden');
+  });
+
+  window.addEventListener('resize', updateRotateOverlay);
+  window.addEventListener('orientationchange', () => {
+    updateRotateOverlay();
+    setTimeout(() => {
+      resize();
+      updateRotateOverlay();
+    }, 180);
+  });
+  updateRotateOverlay();
+
   const onFullscreenChange = () => {
+    if (getFullscreenElement()) tryLockLandscape();
     resize();
-    setTimeout(resize, 120);
+    updateRotateOverlay();
+    setTimeout(() => {
+      resize();
+      updateRotateOverlay();
+    }, 140);
   };
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('webkitfullscreenchange', onFullscreenChange);

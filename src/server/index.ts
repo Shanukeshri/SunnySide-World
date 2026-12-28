@@ -21,6 +21,7 @@ const MIME: Record<string, string> = {
   ".ogg": "audio/ogg",
   ".webm": "audio/webm",
   ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
   ".woff2": "font/woff2",
   ".woff": "font/woff",
   ".ttf": "font/ttf",

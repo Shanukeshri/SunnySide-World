@@ -1,0 +1,9 @@
+{
+  "name": "SunnySide RTS",
+  "short_name": "SunnySide",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1e293b",
+  "theme_color": "#1e293b"
+}

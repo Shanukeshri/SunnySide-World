@@ -3069,3 +3069,116 @@ body,
   height: 100vh;
   height: 100dvh;
 }
+
+/* Phone-only rotate-to-landscape prompt when held in portrait */
+#v2-rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  color: #fef3c7;
+  text-align: center;
+  font-family: 'Outfit', sans-serif;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#v2-rotate-overlay.hidden {
+  display: none !important;
+}
+
+.mob-rotate-icon {
+  width: 64px;
+  height: 64px;
+  border: 4px solid #fbbf24;
+  border-radius: 12px;
+  position: relative;
+  box-shadow: 0 0 24px rgba(251, 191, 36, 0.25);
+  animation: mob-rotate-phone 2.2s ease-in-out infinite;
+}
+
+.mob-rotate-icon::after {
+  content: '';
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: #fbbf24;
+}
+
+@keyframes mob-rotate-phone {
+  0%, 20% { transform: rotate(0deg); }
+  50%, 80% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.mob-rotate-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+  color: #fef08a;
+}
+
+.mob-rotate-sub {
+  font-size: 13px;
+  color: #cbd5e1;
+  margin: 0;
+  max-width: 280px;
+  line-height: 1.45;
+}
+
+.mob-rotate-btn {
+  padding: 12px 22px;
+  border-radius: 10px;
+  border: 2px solid #fde68a;
+  background: #d97706;
+  color: #fff;
+  font: 700 14px 'Outfit', sans-serif;
+  cursor: pointer;
+}
+
+.mob-rotate-dismiss {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font: 500 12px 'Outfit', sans-serif;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 6px 12px;
+}
+
+/* Give landscape phone menu buttons a bit more breathing room */
+@media (orientation: landscape) and (max-height: 460px) {
+  .main-menu-title,
+  .menu-title {
+    font-size: clamp(2rem, 7vw, 3.2rem) !important;
+    margin-bottom: 4px !important;
+  }
+
+  .menu-subtitle {
+    margin-bottom: 12px !important;
+    font-size: 0.9rem !important;
+  }
+
+  .menu-buttons,
+  .main-menu-buttons {
+    gap: 8px !important;
+  }
+
+  .menu-buttons button,
+  .main-menu-buttons button {
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+  }
+}
