@@ -1189,9 +1189,93 @@ async function bootstrapV2(): Promise<void> {
     const muted = audio.toggleMute();
     showToast(muted ? 'Audio muted' : 'Audio unmuted');
   });
+  // --- Cross-Browser Automatic Fullscreen (Desktop Chrome + Android Chrome + WebKit fallback) ---
+  let userExitedFullscreen = false;
+  let autoFullscreenBound = false;
+
+  function getFullscreenElement(): Element | null {
+    return document.fullscreenElement || (document as any).webkitFullscreenElement || null;
+  }
+
+  function requestAppFullscreen(): Promise<void> {
+    if (getFullscreenElement()) return Promise.resolve();
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const isStandalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches ||
+      Boolean((window.navigator as any).standalone);
+    if (isStandalone) return Promise.resolve();
+
+    try {
+      if (typeof el.requestFullscreen === 'function') {
+        return el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions).catch(() => {
+          return el.requestFullscreen().catch(() => {});
+        });
+      }
+      if (typeof el.webkitRequestFullscreen === 'function') {
+        return Promise.resolve(el.webkitRequestFullscreen()).catch(() => {});
+      }
+    } catch {
+      // Blocked until user gesture or unsupported (e.g., iOS Safari non-standalone)
+    }
+    return Promise.resolve();
+  }
+
+  function exitAppFullscreen(): Promise<void> {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        return document.exitFullscreen().catch(() => {});
+      }
+      if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+        return Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+    return Promise.resolve();
+  }
+
+  function bindAutoFullscreenFallback(): void {
+    if (autoFullscreenBound) return;
+    autoFullscreenBound = true;
+    const onFirstGesture = (ev: Event) => {
+      if (userExitedFullscreen || getFullscreenElement()) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest?.('#btn-toggle-fullscreen')) return;
+      void requestAppFullscreen().then(() => {
+        if (getFullscreenElement()) {
+          window.removeEventListener('pointerdown', onFirstGesture, true);
+          window.removeEventListener('keydown', onFirstGesture, true);
+          window.removeEventListener('touchend', onFirstGesture, true);
+        }
+      });
+    };
+    window.addEventListener('pointerdown', onFirstGesture, true);
+    window.addEventListener('keydown', onFirstGesture, true);
+    window.addEventListener('touchend', onFirstGesture, true);
+  }
+
+  const onFullscreenChange = () => {
+    resize();
+    setTimeout(resize, 120);
+  };
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
   document.getElementById('btn-toggle-fullscreen')?.addEventListener('click', () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-    else document.exitFullscreen?.().catch(() => {});
+    if (!getFullscreenElement()) {
+      userExitedFullscreen = false;
+      void requestAppFullscreen();
+    } else {
+      userExitedFullscreen = true;
+      void exitAppFullscreen();
+    }
   });
   document.getElementById('btn-open-pause')?.addEventListener('click', () => togglePause(true));
   document.getElementById('btn-close-pause')?.addEventListener('click', () => togglePause(false));
@@ -1774,6 +1858,11 @@ async function bootstrapV2(): Promise<void> {
       mobileWrap.classList.remove('hidden');
     } else {
       mobileWrap.classList.add('hidden');
+    }
+    // Automatically enter fullscreen on Chrome & mobile (uses the Start click user gesture, plus first-tap fallback)
+    if (!userExitedFullscreen) {
+      void requestAppFullscreen();
+      bindAutoFullscreenFallback();
     }
     renderHotbar();
     renderBuildPalette();

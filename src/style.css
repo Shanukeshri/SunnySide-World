@@ -3060,3 +3060,12 @@ button, a, .tab-btn, .hotbar-slot, .inv-slot, input, [role="tab"], .hud-action-b
     height: 46px;
   }
 }
+
+/* Dynamic viewport height so mobile browser bars never clip bottom controls */
+html,
+body,
+#app,
+.view-panel {
+  height: 100vh;
+  height: 100dvh;
+}
