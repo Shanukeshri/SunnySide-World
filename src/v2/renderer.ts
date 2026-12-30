@@ -1,5 +1,6 @@
 import { AssetManagerV2 } from "./assets";
-import { BLOCK_DEFS } from "./blocks";
+import { BLOCK_DEFS, CHUNK_SIZE } from "./blocks";
+import { ChunkManager } from "./chunkManager";
 import { EntityManagerV2, getEnemyAnimSpec } from "./entities";
 import type { FloatingText, WorldDrop } from "./inventory";
 import { ITEM_DEFS } from "./items";
@@ -62,6 +63,7 @@ export interface EnvironmentRenderState {
   systems?: WorldSystemsV2;
   drops?: WorldDrop[];
   floatingTexts?: FloatingText[];
+  digProgress?: { tileX: number; tileY: number; topZ: number; progress: number } | null;
 }
 
 export class RendererV2 {
@@ -69,6 +71,9 @@ export class RendererV2 {
   private lightCanvas: HTMLCanvasElement;
   private lightCtx: CanvasRenderingContext2D;
   private assets: AssetManagerV2;
+  public chunkManager = new ChunkManager();
+  private lastWorldSeed = "";
+  private currentVisibleChunkKeys = new Set<string>();
   private currentPlayerPos: { x: number; y: number } | null = null;
   private playerPositions: Array<{ x: number; y: number }> = [];
   private currentWeather: WeatherType = 'clear';
@@ -159,7 +164,7 @@ export class RendererV2 {
     world: WorldV2,
     fallbackZ: number,
   ): number {
-    const cell = world.getTerrainCell(x, y);
+    const cell = world.peekTerrainCell(x, y);
     if (!cell) return fallbackZ;
     return this.getColumnRenderInfo(x, y, cell, world).effCurZ;
   }
@@ -175,9 +180,8 @@ export class RendererV2 {
     const tx = Math.floor(wx / TILE_SIZE);
     const approxTy = Math.floor(wy / TILE_SIZE);
 
-    // 2.5D Elevation Raycast: Check candidate rows from front (south) to back (north)
-    // A tile at row cy with height Z appears visually at y*T - Z*S (shifted upward).
-    // Test rows starting from approxTy + 14 down to approxTy - 1.
+    // 2.5D Elevation Raycast: First prefer exact UPPER FACES from front (south) to back (north)
+    // so clicking on a tile always identifies that tile's upper face cleanly.
     for (let cy = approxTy + 14; cy >= approxTy - 1; cy--) {
       const cell = world.getTerrainCell(tx, cy);
       if (!cell) continue;
@@ -186,12 +190,24 @@ export class RendererV2 {
       const topY = cy * TILE_SIZE - effZ * HEIGHT_STEP;
       const botTopFaceY = topY + TILE_SIZE;
 
-      // Check exposed vertical south cliff
+      if (wy >= topY && wy < botTopFaceY) {
+        return { tileX: tx, tileY: cy };
+      }
+    }
+
+    // Fallback: check exposed vertical south cliff faces
+    for (let cy = approxTy + 14; cy >= approxTy - 1; cy--) {
+      const cell = world.getTerrainCell(tx, cy);
+      if (!cell) continue;
+
+      const effZ = this.getColumnRenderInfo(tx, cy, cell, world).effCurZ;
+      const topY = cy * TILE_SIZE - effZ * HEIGHT_STEP;
+      const botTopFaceY = topY + TILE_SIZE;
       const sZ = this.getVisualZAt(tx, cy + 1, world, effZ);
       const diffS = Math.max(0, effZ - sZ);
       const cliffBotY = botTopFaceY + diffS * HEIGHT_STEP;
 
-      if (wy >= topY && wy < cliffBotY) {
+      if (wy >= botTopFaceY && wy < cliffBotY) {
         return { tileX: tx, tileY: cy };
       }
     }
@@ -238,6 +254,41 @@ export class RendererV2 {
     ctx.scale(cam.zoom, cam.zoom);
     ctx.translate(-cam.x, -cam.y);
 
+    // Sync voxel chunk meshes incrementally without blocking the render loop
+    if (world.seed !== this.lastWorldSeed) {
+      this.lastWorldSeed = world.seed;
+      this.chunkManager.clear();
+    }
+    const dirtyBlocks = world.blockMap.consumeDirtyBlockChanges();
+    for (const db of dirtyBlocks) {
+      this.chunkManager.onBlockChanged(world.blockMap, db.x, db.y, db.z);
+    }
+    const dirtyChunkKeys = world.blockMap.consumeDirtyChunks();
+    for (const dk of dirtyChunkKeys) {
+      this.chunkManager.markDirtyByKey(dk, -50);
+    }
+    const loadedChunkCoords = world.blockMap.getLoadedChunkCoords();
+    const camCenterCx = Math.floor(cam.x / (CHUNK_SIZE * TILE_SIZE));
+    const camCenterCy = Math.floor(cam.y / (CHUNK_SIZE * TILE_SIZE));
+    this.chunkManager.processAsyncMeshing(
+      world.blockMap,
+      loadedChunkCoords,
+      camCenterCx,
+      camCenterCy,
+      3.0,
+    );
+
+    // Frustum + distance culling across all loaded chunks
+    const culling = this.chunkManager.cullChunks(
+      loadedChunkCoords,
+      cam,
+      canvas.width,
+      canvas.height,
+      TILE_SIZE,
+      HEIGHT_STEP,
+    );
+    this.currentVisibleChunkKeys = culling.visibleKeys;
+
     const halfW = canvas.width / 2 / cam.zoom;
     const halfH = canvas.height / 2 / cam.zoom;
     const minX = Math.floor((cam.x - halfW) / TILE_SIZE) - 2;
@@ -263,6 +314,36 @@ export class RendererV2 {
       }
     }
 
+    // Detect if the player is occluded behind taller terrain south of them.
+    // We no longer fade boxy rectangular tiles around dug blocks — instead we draw a
+    // soft circular peek silhouette directly around the player after the terrain pass.
+    let playerOccluded = false;
+    if (entities && !debug.showUnderground) {
+      const pX = entities.player.x;
+      const pY = entities.player.y;
+      const pTx = Math.floor(pX);
+      const pTy = Math.floor(pY);
+      const pVisZ = entities.getVisualZ(entities.playerEntity.id, pX, pY, world);
+      const pScreenBot = pY * TILE_SIZE - pVisZ * HEIGHT_STEP;
+      const pScreenTop = pScreenBot - 40;
+
+      for (let cy = pTy + 1; cy <= pTy + 7; cy++) {
+        const c = world.peekTerrainCell(pTx, cy);
+        if (!c) continue;
+        const colZ = this.getColumnRenderInfo(pTx, cy, c, world).effCurZ;
+        if (colZ <= pVisZ + 0.25) continue;
+        const tileTopY = cy * TILE_SIZE - colZ * HEIGHT_STEP;
+        const tileBotY = tileTopY + TILE_SIZE;
+        if (tileTopY < pScreenBot && tileBotY > pScreenTop) {
+          playerOccluded = true;
+          break;
+        }
+      }
+    }
+
+    // Collect excavated shaft mouths to render natural edge block variants above occluding rows
+    const shaftMouths: Array<{ x: number; y: number; surfaceZ: number; depth: number; topZ: number }> = [];
+
     // ==============================================================
     // PASS 1: 2.5D ROW-BY-ROW TERRAIN ELEVATION & EXPOSED SIDE FACES
     // ==============================================================
@@ -274,7 +355,11 @@ export class RendererV2 {
     for (let y = minY; y <= maxY; y++) {
       // 1. Terrain Top Faces and Exposed Vertical Side Faces for Row y
       for (let x = minX; x <= maxX; x++) {
-        const cell = world.getTerrainCell(x, y);
+        // Skip tiles belonging to frustum- or distance-culled chunks
+        const tileChunkKey = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(y / CHUNK_SIZE)}`;
+        if (!this.currentVisibleChunkKeys.has(tileChunkKey)) continue;
+
+        const cell = world.peekTerrainCell(x, y);
         if (!cell) continue;
 
         const colInfo = this.getColumnRenderInfo(x, y, cell, world);
@@ -346,21 +431,21 @@ export class RendererV2 {
         if (debug.showUnderground) continue;
 
         // B. Exposed Vertical East Side Face (if east neighbor is lower)
-        const eCell = world.getTerrainCell(x + 1, y);
+        const eCell = world.peekTerrainCell(x + 1, y);
         const eZ = this.getVisualZAt(x + 1, y, world, effCurZ);
         if (effCurZ > eZ) {
           this.drawEastSideFace(px, py, x, y, effCurZ, eZ, cell, eCell, world);
         }
 
         // C. Exposed Vertical West Side Face (sunlit left highlight edge)
-        const wCell = world.getTerrainCell(x - 1, y);
+        const wCell = world.peekTerrainCell(x - 1, y);
         const wZ = this.getVisualZAt(x - 1, y, world, effCurZ);
         if (effCurZ > wZ) {
           this.drawWestSideFace(px, py, x, y, effCurZ, wZ, cell, wCell, world);
         }
 
         // D. Exposed Vertical South Side Face (connecting down to south neighbor)
-        const sCell = world.getTerrainCell(x, y + 1);
+        const sCell = world.peekTerrainCell(x, y + 1);
         const sZ = this.getVisualZAt(x, y + 1, world, effCurZ);
         if (effCurZ > sZ) {
           const diffS = effCurZ - sZ;
@@ -441,20 +526,16 @@ export class RendererV2 {
           if (topZ < 0) continue;
           const b = world.blockMap.getBlock(cx, y, topZ);
           const cell = world.getTerrainCell(cx, y);
-          // Visual recessed pit / stone shaft shading for excavated columns
+          // Record excavated columns so natural edge block variants frame the opening
           if (cell && cell.waterLevel === 0 && topZ < cell.height - 1) {
-            const pitX = cx * TILE_SIZE;
-            const pitY = y * TILE_SIZE - (topZ + 1) * HEIGHT_STEP;
             const depth = cell.height - 1 - topZ;
-            const shade = Math.min(0.45, 0.14 + depth * 0.06);
-            ctx.save();
-            ctx.fillStyle = `rgba(15, 23, 42, ${shade.toFixed(2)})`;
-            ctx.fillRect(pitX, pitY, TILE_SIZE, TILE_SIZE);
-            // Crisp stone shaft rim lines along walls
-            ctx.strokeStyle = 'rgba(100, 116, 139, 0.72)';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(pitX + 1, pitY + 1, TILE_SIZE - 2, TILE_SIZE - 2);
-            ctx.restore();
+            shaftMouths.push({
+              x: cx,
+              y,
+              surfaceZ: cell.height,
+              depth,
+              topZ,
+            });
           }
           if (b?.type === 'cliff_ladder') {
             const lx = cx * TILE_SIZE;
@@ -665,19 +746,23 @@ export class RendererV2 {
           const fw = Math.floor(bImg.width / 4);
           const fh = bImg.height;
           const bz = entities.getGroundZ(b.x, b.y, world);
-          const bx = b.x * TILE_SIZE;
-          const groundY = b.y * TILE_SIZE - bz * HEIGHT_STEP;
-          const by = groundY - 34;
+          const bx = Math.round(b.x * TILE_SIZE);
+          const groundY = Math.round(b.y * TILE_SIZE - bz * HEIGHT_STEP);
+          const drawW = Math.round(fw * 1.15);
+          const drawH = Math.round(fh * 1.15);
+          const by = groundY - drawH + 4;
           const viewTop = cam.y - this.canvas.height / (2 * cam.zoom);
-          if (by + fh >= viewTop) {
-            ctx.fillStyle = 'rgba(0,0,0,0.12)';
+          if (by + drawH >= viewTop) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
             ctx.beginPath();
-            ctx.ellipse(bx, groundY, 4.5, 2, 0, 0, Math.PI * 2);
+            ctx.ellipse(bx, groundY - 1, 5.5, 2.4, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.save();
             ctx.translate(bx, by);
-            if (b.vx > 0) ctx.scale(-1, 1);
-            ctx.drawImage(bImg, b.frame * fw, 0, fw, fh, -fw, -fh, fw * 2, fh * 2);
+            if (b.vx > 0) {
+              ctx.scale(-1, 1);
+            }
+            ctx.drawImage(bImg, b.frame * fw, 0, fw, fh, -drawW / 2, 0, drawW, drawH);
             ctx.restore();
           }
         }
@@ -795,6 +880,125 @@ export class RendererV2 {
     }
     ctx.restore();
 
+    // Post-terrain excavated shaft edges using natural edge block variants (no black box outline!)
+    if (!debug.showUnderground && shaftMouths.length > 0) {
+      const overhangS = this.assets.getVariantCanvas('cliff_overhang_s');
+      const overhangSW = this.assets.getVariantCanvas('cliff_overhang_sw');
+      const overhangSE = this.assets.getVariantCanvas('cliff_overhang_se');
+      const faceW = this.assets.getVariantCanvas('cliff_face_west');
+      const faceE = this.assets.getVariantCanvas('cliff_face_east');
+      const grassW = this.assets.getVariantCanvas('cliff_grass_w');
+      const grassE = this.assets.getVariantCanvas('cliff_grass_e');
+
+      for (const sm of shaftMouths) {
+        const mx = sm.x * TILE_SIZE;
+        const my = sm.y * TILE_SIZE - sm.surfaceZ * HEIGHT_STEP;
+        const d = sm.depth;
+        const colZ = sm.topZ + 1;
+
+        const isHigher = (nx: number, ny: number): boolean => {
+          const nc = world.peekTerrainCell(nx, ny);
+          if (!nc) return false;
+          const nz = this.getColumnRenderInfo(nx, ny, nc, world).effCurZ;
+          return nz > colZ;
+        };
+
+        const highN = isHigher(sm.x, sm.y - 1);
+        const highW = isHigher(sm.x - 1, sm.y);
+        const highE = isHigher(sm.x + 1, sm.y);
+        const highS = isHigher(sm.x, sm.y + 1);
+
+        ctx.save();
+
+        // Gentle depth shade inside the opening (keeps rock texture visible, no black square)
+        const depthTint = Math.min(0.42, 0.08 + (d - 1) * 0.10);
+        if (depthTint > 0.01) {
+          const vGrad = ctx.createLinearGradient(mx, my, mx, my + TILE_SIZE);
+          vGrad.addColorStop(0, `rgba(18, 22, 34, ${(depthTint + 0.06).toFixed(2)})`);
+          vGrad.addColorStop(1, `rgba(18, 22, 34, ${(depthTint * 0.45).toFixed(2)})`);
+          ctx.fillStyle = vGrad;
+          ctx.fillRect(mx, my, TILE_SIZE, TILE_SIZE);
+        }
+
+        // West inner edge block variant (only when west neighbor is higher)
+        if (highW) {
+          if (faceW) {
+            ctx.drawImage(faceW, 0, 0, 8, 32, mx, my, 6, TILE_SIZE);
+          }
+          if (grassW) {
+            ctx.drawImage(grassW, 0, 0, 6, 32, mx - 1, my, 4, TILE_SIZE);
+          }
+        }
+
+        // East inner edge block variant (only when east neighbor is higher)
+        if (highE) {
+          if (faceE) {
+            ctx.drawImage(faceE, 24, 0, 8, 32, mx + TILE_SIZE - 6, my, 6, TILE_SIZE);
+          }
+          if (grassE) {
+            ctx.drawImage(grassE, 26, 0, 6, 32, mx + TILE_SIZE - 3, my, 4, TILE_SIZE);
+          }
+        }
+
+        // North turf overhang edge block variant (only when north neighbor is higher)
+        if (highN) {
+          const northSpr =
+            highW && !highE && overhangSW
+              ? overhangSW
+              : highE && !highW && overhangSE
+                ? overhangSE
+                : overhangS;
+          if (northSpr) {
+            ctx.drawImage(northSpr, 0, 0, 32, 12, mx, my, TILE_SIZE, 9);
+          }
+        }
+
+        // Subtle south lip edge (shows grass turf meeting the drop without a harsh black border)
+        if (highS) {
+          ctx.fillStyle = 'rgba(20, 28, 16, 0.35)';
+          ctx.fillRect(mx, my + TILE_SIZE - 2, TILE_SIZE, 2);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    // Soft circular silhouette peek-hole around the player when occluded behind terrain
+    // (NOT completely transparent, and no rectangular blur around dug blocks)
+    if (!debug.showUnderground && entities && playerOccluded) {
+      const pVisZ = entities.getVisualZ(entities.playerEntity.id, entities.player.x, entities.player.y, world);
+      const pGroundZ = entities.getGroundZ(entities.player.x, entities.player.y, world);
+      const pBaseZ = Math.min(pVisZ, pGroundZ);
+      const sx = Math.round(entities.playerEntity.position.x * TILE_SIZE);
+      const groundSy = Math.round(entities.playerEntity.position.y * TILE_SIZE - pBaseZ * HEIGHT_STEP);
+      const centerY = groundSy - 10;
+      const radius = 24;
+      entities.playerEntity.anim.fallOffsetPx = Math.max(0, (pVisZ - pGroundZ) * HEIGHT_STEP);
+
+      // 1. Soft circular translucent veil right around the player (shows immediate nearby floor/path)
+      ctx.save();
+      const holeGrad = ctx.createRadialGradient(sx, centerY, radius * 0.25, sx, centerY, radius);
+      holeGrad.addColorStop(0, 'rgba(22, 30, 26, 0.56)');
+      holeGrad.addColorStop(0.65, 'rgba(22, 30, 26, 0.30)');
+      holeGrad.addColorStop(1, 'rgba(22, 30, 26, 0)');
+      ctx.fillStyle = holeGrad;
+      ctx.beginPath();
+      ctx.arc(sx, centerY, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Crisp semi-transparent circular ring highlighting the player's position
+      ctx.strokeStyle = 'rgba(254, 243, 199, 0.32)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(sx, centerY, radius * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 3. Player silhouette drawn inside the circular peek-hole (semi-transparent, readable)
+      ctx.globalAlpha = 0.78;
+      entities.lifeformRenderer.renderEntity(ctx, entities.playerEntity, TILE_SIZE, false, sx, groundSy, 0.78);
+      ctx.restore();
+    }
+
     // ==========================================
     // PASS 2: UNDERGROUND MODE (3D CAVES & ORES)
     // ==========================================
@@ -817,9 +1021,12 @@ export class RendererV2 {
       this.drawDebugCollision(minX, maxX, minY, maxY, world);
 
     // ==========================================
-    // PASS 4: HOVER / PLACEMENT PREVIEW
+    // PASS 4: DIG PROGRESS & SUBTLE TARGET OUTLINE (no floating block overlay)
     // ==========================================
-    if (hover) {
+    if (env?.digProgress && env.digProgress.progress > 0) {
+      this.drawDigProgress(env.digProgress);
+    }
+    if (hover && isBuildMode) {
       this.drawPlacementPreview(hover, selectedBlock, isBuildMode);
     }
 
@@ -909,7 +1116,7 @@ export class RendererV2 {
       const nx = Math.floor(wx);
       const ny = Math.floor(wy);
       if (nx === originTx && ny === originTy) continue;
-      const nCell = world.getTerrainCell(nx, ny);
+      const nCell = world.peekTerrainCell(nx, ny);
       if (!nCell) continue;
       const nInfo = this.getColumnRenderInfo(nx, ny, nCell, world);
       const extraH = nInfo.topBlock && !BLOCK_DEFS[nInfo.topBlock.type].walkableTop ? 0.35 : 0;
@@ -2485,8 +2692,15 @@ export class RendererV2 {
           ctx.fillRect(faceX, lvlY, faceW, lvlH);
         }
 
-        // Continuous vertical depth darkening down the cliff wall
-        const depthDark = Math.min(0.32, (k / Math.max(1, diffS)) * 0.25);
+        // Continuous vertical depth darkening down the cliff wall, PLUS immediate
+        // shaft-depth bias when the south neighbor is excavated below its original surface.
+        const sTopZ = sCell ? world.blockMap.getColumnTopZ(x, y + 1) : -1;
+        const isExcavatedSouth = Boolean(
+          sCell && sCell.waterLevel === 0 && sTopZ < sCell.height - 1,
+        );
+        const sDepth = isExcavatedSouth && sCell ? sCell.height - 1 - sTopZ : 0;
+        const pitBias = isExcavatedSouth ? Math.min(0.42, sDepth * 0.11) : 0;
+        const depthDark = Math.min(0.62, pitBias + (k / Math.max(1, diffS)) * 0.25);
         if (depthDark > 0) {
           ctx.fillStyle = `rgba(8, 6, 12, ${depthDark.toFixed(2)})`;
           ctx.fillRect(faceX, lvlY, faceW, lvlH);
@@ -3206,34 +3420,68 @@ export class RendererV2 {
     world: WorldV2,
   ): void {
     const { ctx } = this;
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) {
-        const px = x * TILE_SIZE;
-        const py = y * TILE_SIZE;
-        const cell = world.getTerrainCell(x, y);
-        if (!cell) continue;
+    // Render exposed, greedy-meshed faces directly from culled visible chunks.
+    // Completely enclosed blocks are skipped during mesh generation and never drawn here;
+    // they remain stored in WorldV2 and appear automatically when neighbors are removed.
+    const minCx = Math.floor(minX / CHUNK_SIZE);
+    const maxCx = Math.floor(maxX / CHUNK_SIZE);
+    const minCy = Math.floor(minY / CHUNK_SIZE);
+    const maxCy = Math.floor(maxY / CHUNK_SIZE);
 
-        const maxZ = cell.height;
-        for (let z = 0; z < maxZ - 1; z++) {
-          const block = world.blockMap.getBlock(x, y, z);
-          if (!block) {
-            // Air cavity inside mountain (3D Cave System)
-            ctx.fillStyle = "#050505";
-            ctx.fillRect(px + 4, py + 4, TILE_SIZE - 8, TILE_SIZE - 8);
-          } else if (block.type.startsWith("ore_")) {
-            const oreCanvas = this.assets.getVariantCanvas(block.type);
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = `${cx},${cy}`;
+        if (!this.currentVisibleChunkKeys.has(key)) continue;
+
+        let mesh = this.chunkManager.getMeshByKey(key);
+        if (!mesh && world.blockMap.getVoxelChunk(cx, cy)) {
+          mesh = this.chunkManager.buildChunkMeshNow(cx, cy, world.blockMap);
+        }
+        if (!mesh) continue;
+
+        // Draw greedy-merged top quads for exposed underground ores and surfaces
+        for (const quad of mesh.quadsByFace.top) {
+          if (quad.blockType.startsWith("ore_")) {
+            const qx = quad.x * TILE_SIZE;
+            const qy = quad.y * TILE_SIZE;
+            const qw = quad.w * TILE_SIZE;
+            const qh = quad.h * TILE_SIZE;
+            const oreCanvas = this.assets.getVariantCanvas(quad.blockType);
             if (oreCanvas) {
-              ctx.drawImage(oreCanvas, px, py, TILE_SIZE, TILE_SIZE);
+              for (let dy = 0; dy < quad.h; dy++) {
+                for (let dx = 0; dx < quad.w; dx++) {
+                  ctx.drawImage(
+                    oreCanvas,
+                    (quad.x + dx) * TILE_SIZE,
+                    (quad.y + dy) * TILE_SIZE,
+                    TILE_SIZE,
+                    TILE_SIZE,
+                  );
+                }
+              }
             } else {
               ctx.fillStyle =
-                block.type === "ore_gold"
+                quad.blockType === "ore_gold"
                   ? "#f59e0b"
-                  : block.type === "ore_iron"
+                  : quad.blockType === "ore_iron"
                     ? "#d97706"
                     : "#374151";
-              ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+              ctx.fillRect(qx + 2, qy + 2, qw - 4, qh - 4);
             }
           }
+        }
+
+        // Highlight exposed 3D cave cavities (faces exposed on bottom/side inside chunk)
+        for (const quad of mesh.quadsByFace.front) {
+          const cell = world.peekTerrainCell(quad.x, quad.y);
+          if (!cell || quad.z >= cell.height - 1) continue;
+          ctx.fillStyle = "rgba(5, 5, 5, 0.72)";
+          ctx.fillRect(
+            quad.x * TILE_SIZE + 4,
+            quad.y * TILE_SIZE + 4,
+            quad.w * TILE_SIZE - 8,
+            TILE_SIZE - 8,
+          );
         }
       }
     }
@@ -3311,50 +3559,70 @@ export class RendererV2 {
     }
   }
 
-  private drawPlacementPreview(
-    hover: HoverState,
-    blockType: BlockType,
-    isBuildMode = false,
-  ): void {
+  private drawDigProgress(dig: { tileX: number; tileY: number; topZ: number; progress: number }): void {
     const { ctx } = this;
-    const px = hover.tileX * TILE_SIZE;
-    const topZ = isBuildMode
-      ? hover.isWaterDeck
-        ? hover.targetZ
-        : hover.targetZ + 1
-      : hover.targetZ;
-    const py = hover.tileY * TILE_SIZE - topZ * HEIGHT_STEP;
+    const p = Math.max(0, Math.min(1, dig.progress));
+    const px = dig.tileX * TILE_SIZE;
+    const py = dig.tileY * TILE_SIZE - (dig.topZ + 1) * HEIGHT_STEP;
 
     ctx.save();
-    if (isBuildMode) {
-      const def = BLOCK_DEFS[blockType];
-      const mapped = BLOCK_TEXTURE_MAP[blockType];
-      // Show subtle translucent block material preview at exact placed Z height
-      ctx.globalAlpha = hover.canPlace ? 0.52 : 0.35;
-      this.drawSpriteOrFallback(
-        mapped?.top ?? def?.topSpriteId ?? "stone_tile_01",
-        px,
-        py,
-        def?.topColorFallback ?? "#22c55e",
-      );
-      if (!hover.isWaterDeck) {
-        // Side extrusion preview down to existing surface
-        ctx.fillStyle = def?.sideDarkColorFallback ?? "rgba(15, 23, 42, 0.45)";
-        ctx.fillRect(px, py + TILE_SIZE, TILE_SIZE, HEIGHT_STEP);
-      }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = hover.canPlace
-        ? "rgba(74, 222, 128, 0.28)"
-        : "rgba(239, 68, 68, 0.36)";
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      ctx.strokeStyle = hover.canPlace ? "#22c55e" : "#ef4444";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
-    } else {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.42)";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+    // Subtle dark overlay + progressive crack lines on the block's upper face
+    ctx.fillStyle = `rgba(15, 23, 42, ${(0.12 + p * 0.28).toFixed(2)})`;
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    if (p > 0.12) {
+      ctx.moveTo(px + 16, py + 16);
+      ctx.lineTo(px + 10, py + 8);
+      ctx.moveTo(px + 16, py + 16);
+      ctx.lineTo(px + 24, py + 11);
     }
+    if (p > 0.35) {
+      ctx.moveTo(px + 16, py + 16);
+      ctx.lineTo(px + 12, py + 26);
+      ctx.moveTo(px + 10, py + 8);
+      ctx.lineTo(px + 4, py + 12);
+    }
+    if (p > 0.6) {
+      ctx.moveTo(px + 24, py + 11);
+      ctx.lineTo(px + 29, py + 20);
+      ctx.moveTo(px + 12, py + 26);
+      ctx.lineTo(px + 22, py + 28);
+    }
+    if (p > 0.82) {
+      ctx.moveTo(px + 16, py + 16);
+      ctx.lineTo(px + 27, py + 4);
+      ctx.moveTo(px + 16, py + 16);
+      ctx.lineTo(px + 4, py + 24);
+    }
+    ctx.stroke();
+
+    // Crisp slim progress bar along the bottom edge of the upper face
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+    ctx.fillRect(px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, 4);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(px + 4, py + TILE_SIZE - 5, Math.max(1, (TILE_SIZE - 8) * p), 2);
+    ctx.restore();
+  }
+
+  private drawPlacementPreview(
+    hover: HoverState,
+    _blockType: BlockType,
+    isBuildMode = false,
+  ): void {
+    if (!isBuildMode) return;
+    const { ctx } = this;
+    // Flat upper-face outline only (no floating translucent block overlay)
+    const px = hover.tileX * TILE_SIZE;
+    const surfaceZ = hover.isWaterDeck ? hover.targetZ : hover.targetZ;
+    const py = hover.tileY * TILE_SIZE - surfaceZ * HEIGHT_STEP;
+
+    ctx.save();
+    ctx.strokeStyle = hover.canPlace ? 'rgba(74, 222, 128, 0.72)' : 'rgba(239, 68, 68, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
     ctx.restore();
   }
 
@@ -3408,20 +3676,40 @@ export class RendererV2 {
   ): void {
     const { ctx } = this;
     ctx.save();
-    ctx.strokeStyle = "rgba(239, 68, 68, 0.85)";
     ctx.lineWidth = 2;
-    const minCx = Math.floor(minX / 16);
-    const maxCx = Math.ceil(maxX / 16);
-    const minCy = Math.floor(minY / 16);
-    const maxCy = Math.ceil(maxY / 16);
+    const minCx = Math.floor(minX / CHUNK_SIZE);
+    const maxCx = Math.ceil(maxX / CHUNK_SIZE);
+    const minCy = Math.floor(minY / CHUNK_SIZE);
+    const maxCy = Math.ceil(maxY / CHUNK_SIZE);
     for (let cy = minCy; cy <= maxCy; cy++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = `${cx},${cy}`;
+        const isVisible = this.currentVisibleChunkKeys.has(key);
+        ctx.strokeStyle = isVisible ? "rgba(34, 197, 94, 0.85)" : "rgba(239, 68, 68, 0.45)";
         ctx.strokeRect(
-          cx * 16 * TILE_SIZE,
-          cy * 16 * TILE_SIZE,
-          16 * TILE_SIZE,
-          16 * TILE_SIZE,
+          cx * CHUNK_SIZE * TILE_SIZE,
+          cy * CHUNK_SIZE * TILE_SIZE,
+          CHUNK_SIZE * TILE_SIZE,
+          CHUNK_SIZE * TILE_SIZE,
         );
+        const mesh = this.chunkManager.getMeshByKey(key);
+        if (mesh && isVisible) {
+          ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+          ctx.fillRect(cx * CHUNK_SIZE * TILE_SIZE + 4, cy * CHUNK_SIZE * TILE_SIZE + 4, 210, 32);
+          ctx.fillStyle = "#86efac";
+          ctx.font = "bold 10px monospace";
+          ctx.fillText(
+            `Chunk (${cx},${cy}) blk:${mesh.stats.exposedBlocks}/${mesh.stats.totalSolidBlocks}`,
+            cx * CHUNK_SIZE * TILE_SIZE + 8,
+            cy * CHUNK_SIZE * TILE_SIZE + 17,
+          );
+          ctx.fillStyle = "#fde68a";
+          ctx.fillText(
+            `quads:${mesh.stats.mergedQuads} (raw:${mesh.stats.rawExposedFaces}, -${Math.round(mesh.stats.mergeRatio * 100)}%)`,
+            cx * CHUNK_SIZE * TILE_SIZE + 8,
+            cy * CHUNK_SIZE * TILE_SIZE + 30,
+          );
+        }
       }
     }
     ctx.restore();

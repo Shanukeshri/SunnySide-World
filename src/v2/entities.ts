@@ -7,6 +7,7 @@ import { Player } from '../lifeforms/Player';
 import { SPECIES_CONFIGS } from '../lifeforms/speciesConfig';
 import { EnvironmentInfo, EnvironmentType, HeartParticle, SpeciesType } from '../lifeforms/types';
 import { BLOCK_DEFS } from './blocks';
+import { compute8DirAngle, HIT_CONE_HALF_ARC_RAD, HIT_CONE_RADIUS, isTargetInHitCone } from './items';
 import { WorldV2 } from './world';
 
 export interface V2RemotePlayer {
@@ -180,6 +181,8 @@ export interface V2Bird {
   vy: number;
   frame: number;
   timer: number;
+  stateTimer: number;
+  isIdle: boolean;
 }
 
 export interface V2Enemy {
@@ -277,6 +280,7 @@ export class EntityManagerV2 {
   private wasJumping = false;
   private nightSpawnTimer = 0;
   public activeTool: V2ToolType = 'hammer';
+  public facingAngle = 0; // Quantized 8-direction instantaneous movement angle (radians)
   public fishingState: 'NONE' | 'CASTING' | 'WAITING' | 'REELING' | 'CAUGHT' = 'NONE';
   public fishingTimer = 0;
   public fishingBobber: { x: number; y: number; z: number } | null = null;
@@ -761,17 +765,26 @@ export class EntityManagerV2 {
           }
         }
 
-        // 1c. Spawn ambient flying birds
+        // 1c. Spawn ambient ground birds (calm, normal speed, walking on terrain)
         if (this.birds.length < 18 && seededRand(seedBase, 29) < 0.7) {
-          this.birds.push({
-            id: this.nextEntityId++,
-            x: cx * 16 + 4 + seededRand(seedBase, 31) * 8,
-            y: cy * 16 + 4 + seededRand(seedBase, 32) * 8,
-            vx: (seededRand(seedBase, 33) - 0.5) * 3.2,
-            vy: (seededRand(seedBase, 34) - 0.5) * 2.2,
-            frame: 0,
-            timer: 0,
-          });
+          const bx = cx * 16 + 4 + seededRand(seedBase, 31) * 8;
+          const by = cy * 16 + 4 + seededRand(seedBase, 32) * 8;
+          const bCell = world.getTerrainCell(Math.floor(bx), Math.floor(by));
+          if (bCell && bCell.waterLevel === 0) {
+            const ang = seededRand(seedBase, 33) * Math.PI * 2;
+            const spd = 0.42 + seededRand(seedBase, 34) * 0.25;
+            this.birds.push({
+              id: this.nextEntityId++,
+              x: bx,
+              y: by,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd,
+              frame: 0,
+              timer: 0,
+              stateTimer: 1.5 + seededRand(seedBase, 35) * 3.0,
+              isIdle: seededRand(seedBase, 36) < 0.45,
+            });
+          }
         }
 
         // 2. Spawn Animal herds (cow, sheep, pig, chicken, duck, rabbit, deer) — multiple herds per chunk
@@ -853,6 +866,9 @@ export class EntityManagerV2 {
     pe.movement.speed = p.inWater ? baseSpeed * SWIM_MULTIPLIER : baseSpeed;
     pe.moveInputX = inputX;
     pe.moveInputY = inputY;
+    if (len > 0.05) {
+      this.facingAngle = compute8DirAngle(inputX, inputY, this.facingAngle);
+    }
 
     const prevX = pe.position.x;
     const prevY = pe.position.y;
@@ -1646,22 +1662,56 @@ export class EntityManagerV2 {
       this.getEntityZ(en.id, en.x, en.y, world, dt);
     }
 
-    // 4. Update Ambient Birds, VFX Particles, & HeartParticles
-    this.updateEffectsAndBirds(dt);
+    // 4. Update Ambient Ground Birds, VFX Particles, & HeartParticles
+    this.updateEffectsAndBirds(dt, world);
   }
 
-  private updateEffectsAndBirds(dt: number): void {
+  private updateEffectsAndBirds(dt: number, world?: WorldV2): void {
+    const px = this.playerEntity.position.x;
+    const py = this.playerEntity.position.y;
     for (const b of this.birds) {
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      if (Math.hypot(b.x - this.playerEntity.position.x, b.y - this.playerEntity.position.y) > 36) {
-        b.vx = (this.playerEntity.position.x - b.x) * 0.12;
-        b.vy = (this.playerEntity.position.y - b.y) * 0.12;
+      b.stateTimer -= dt;
+      if (b.stateTimer <= 0) {
+        b.isIdle = !b.isIdle;
+        b.stateTimer = b.isIdle ? 1.8 + Math.random() * 2.8 : 2.0 + Math.random() * 3.0;
+        if (!b.isIdle) {
+          // Bias gently back toward player region when wandering far
+          const dist = Math.hypot(b.x - px, b.y - py);
+          const ang =
+            dist > 28
+              ? Math.atan2(py - b.y, px - b.x) + (Math.random() - 0.5) * 0.8
+              : Math.random() * Math.PI * 2;
+          const spd = 0.42 + Math.random() * 0.25;
+          b.vx = Math.cos(ang) * spd;
+          b.vy = Math.sin(ang) * spd;
+        }
       }
-      b.timer += dt;
-      if (b.timer >= 0.12) {
+
+      if (!b.isIdle) {
+        const nx = b.x + b.vx * dt;
+        const ny = b.y + b.vy * dt;
+        const cell = world?.getTerrainCell(Math.floor(nx), Math.floor(ny));
+        const blocked =
+          (cell && cell.waterLevel > 0) ||
+          (this.detector && !this.detector.isWalkable(nx, ny));
+        if (blocked) {
+          // Turn calmly away instead of sliding into water/walls
+          b.vx = -b.vx * 0.8;
+          b.vy = -b.vy * 0.8;
+          b.isIdle = true;
+          b.stateTimer = 1.0 + Math.random() * 1.5;
+        } else {
+          b.x = nx;
+          b.y = ny;
+        }
+        b.timer += dt;
+        if (b.timer >= 0.22) {
+          b.timer = 0;
+          b.frame = (b.frame + 1) % 4;
+        }
+      } else {
+        b.frame = 0;
         b.timer = 0;
-        b.frame = (b.frame + 1) % 4;
       }
     }
     for (let i = this.vfx.length - 1; i >= 0; i--) {
@@ -1766,14 +1816,32 @@ export class EntityManagerV2 {
     attackerY = this.playerEntity.position.y,
     attackerId: string = 'local',
     applyAuthoritative = true,
-    world?: WorldV2
+    world?: WorldV2,
+    cone?: { angle: number; radius?: number; halfArcRad?: number },
   ): boolean {
     let hit = false;
+    const isHit = (tx: number, ty: number, legacyTargetDist: number, legacySelfDist: number) => {
+      if (cone) {
+        return isTargetInHitCone(
+          attackerX,
+          attackerY,
+          tx,
+          ty,
+          cone.angle,
+          cone.radius ?? HIT_CONE_RADIUS,
+          cone.halfArcRad ?? HIT_CONE_HALF_ARC_RAD,
+        );
+      }
+      return (
+        Math.hypot(tx - worldX, ty - worldY) < legacyTargetDist ||
+        Math.hypot(tx - attackerX, ty - attackerY) < legacySelfDist
+      );
+    };
 
     // 1. Enemies
     for (const en of this.enemies) {
       if (en.state === 'DEAD') continue;
-      if (Math.hypot(en.x - worldX, en.y - worldY) < 2.2 || Math.hypot(en.x - attackerX, en.y - attackerY) < 1.9) {
+      if (isHit(en.x, en.y, 2.2, 1.9)) {
         if (applyAuthoritative) {
           en.hp -= dmg;
           en.hurtTimer = 0.35;
@@ -1802,7 +1870,7 @@ export class EntityManagerV2 {
     // 2. NPCs & Guards (FIX: never pass undefined as any as world!)
     for (const n of this.npcs) {
       if (n.behaviorState === 'DEAD') continue;
-      if (Math.hypot(n.position.x - worldX, n.position.y - worldY) < 2.0 || Math.hypot(n.position.x - attackerX, n.position.y - attackerY) < 1.7) {
+      if (isHit(n.position.x, n.position.y, 2.0, 1.7)) {
         if (applyAuthoritative) {
           n.onDamaged(dmg, attackerX, attackerY, 'player', attackerId);
           if (n.health <= 0) {
@@ -1828,7 +1896,7 @@ export class EntityManagerV2 {
     // 3. Animals (cow, sheep, pig, chicken, duck, rabbit, deer)
     for (const a of this.animals) {
       if (a.behaviorState === 'DEAD') continue;
-      if (Math.hypot(a.position.x - worldX, a.position.y - worldY) < 2.0 || Math.hypot(a.position.x - attackerX, a.position.y - attackerY) < 1.7) {
+      if (isHit(a.position.x, a.position.y, 2.0, 1.7)) {
         if (applyAuthoritative) {
           a.takeDamage(dmg);
           a.hurtTimer = 0.35;
@@ -2195,6 +2263,8 @@ export class EntityManagerV2 {
             vy: sb.vy ?? 0,
             frame: sb.fr ?? 0,
             timer: 0,
+            stateTimer: 2.0,
+            isIdle: Math.hypot(sb.vx ?? 0, sb.vy ?? 0) < 0.05,
           };
         } else {
           b.vx = sb.vx ?? b.vx;

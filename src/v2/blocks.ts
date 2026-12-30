@@ -6,6 +6,13 @@ import {
   BlockType,
   SurfaceQueryResult,
 } from './types';
+import {
+  blockTypeToId,
+  sourceToFlag,
+  VOXEL_AIR_ID,
+  VOXEL_MAX_HEIGHT,
+  VoxelChunkData,
+} from './voxelChunk';
 
 export const CHUNK_SIZE = 16;
 
@@ -779,15 +786,60 @@ export interface PlaceResult {
 export class BlockMap {
   private blocks = new Map<string, BlockRecord>();
   private columns = new Map<string, number[]>(); // sorted ascending Zs per (x,y)
+  private voxelChunks = new Map<string, VoxelChunkData>();
+  private voxelChunkCoords: Array<[number, number]> = [];
   private dirtyChunks = new Set<string>();
+  private dirtyBlockChanges: Array<{ x: number; y: number; z: number }> = [];
   // Persistence for player edits: key -> BlockRecord | null (null = removed)
   private playerEdits = new Map<string, BlockRecord | null>();
 
   clear(): void {
     this.blocks.clear();
     this.columns.clear();
+    this.voxelChunks.clear();
+    this.voxelChunkCoords.length = 0;
     this.dirtyChunks.clear();
+    this.dirtyBlockChanges.length = 0;
     this.playerEdits.clear();
+  }
+
+  private getOrCreateVoxelChunk(cx: number, cy: number): VoxelChunkData {
+    const key = chunkKey(cx, cy);
+    let vc = this.voxelChunks.get(key);
+    if (!vc) {
+      vc = new VoxelChunkData(cx, cy);
+      this.voxelChunks.set(key, vc);
+      this.voxelChunkCoords.push([cx, cy]);
+    }
+    return vc;
+  }
+
+  getVoxelChunk(cx: number, cy: number): VoxelChunkData | undefined {
+    return this.voxelChunks.get(chunkKey(cx, cy));
+  }
+
+  getLoadedChunkCoords(): ReadonlyArray<readonly [number, number]> {
+    return this.voxelChunkCoords;
+  }
+
+  /** Fast zero-allocation lookup of numeric block type ID (0 = air). */
+  getTypeId(x: number, y: number, z: number): number {
+    if (z < 0 || z >= VOXEL_MAX_HEIGHT) return VOXEL_AIR_ID;
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    const vc = this.voxelChunks.get(chunkKey(cx, cy));
+    if (!vc) return VOXEL_AIR_ID;
+    return vc.getTypeId(x - cx * CHUNK_SIZE, y - cy * CHUNK_SIZE, z);
+  }
+
+  /** Fast zero-allocation check whether a block is solid and opaque (occludes neighbor faces). */
+  isOpaque(x: number, y: number, z: number): boolean {
+    if (z < 0 || z >= VOXEL_MAX_HEIGHT) return false;
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    const vc = this.voxelChunks.get(chunkKey(cx, cy));
+    if (!vc) return false;
+    return vc.isOpaque(x - cx * CHUNK_SIZE, y - cy * CHUNK_SIZE, z);
   }
 
   getBlock(x: number, y: number, z: number): BlockRecord | undefined {
@@ -799,9 +851,11 @@ export class BlockMap {
   }
 
   getColumnTopZ(x: number, y: number): number {
-    const zs = this.columns.get(colKey(x, y));
-    if (!zs || zs.length === 0) return -1;
-    return zs[zs.length - 1];
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    const vc = this.voxelChunks.get(chunkKey(cx, cy));
+    if (!vc) return -1;
+    return vc.getTopZ(x - cx * CHUNK_SIZE, y - cy * CHUNK_SIZE);
   }
 
   getSurfaceAt(x: number, y: number, waterLevel = 0): SurfaceQueryResult {
@@ -898,7 +952,8 @@ export class BlockMap {
       this.playerEdits.set(blockKey(x, y, z), record);
     }
 
-    this.markChunkDirty(Math.floor(x / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE));
+    this.dirtyBlockChanges.push({ x, y, z });
+    this.markBlockAreaDirty(x, y);
     return { ok: true };
   }
 
@@ -938,11 +993,19 @@ export class BlockMap {
       if (zs.length === 0) this.columns.delete(ck);
     }
 
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    const vc = this.voxelChunks.get(chunkKey(cx, cy));
+    if (vc) {
+      vc.set(x - cx * CHUNK_SIZE, y - cy * CHUNK_SIZE, z, VOXEL_AIR_ID, false, 0);
+    }
+
     if (source === 'player') {
       this.playerEdits.set(k, null);
     }
 
-    this.markChunkDirty(Math.floor(x / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE));
+    this.dirtyBlockChanges.push({ x, y, z });
+    this.markBlockAreaDirty(x, y);
     return true;
   }
 
@@ -971,6 +1034,19 @@ export class BlockMap {
     const k = blockKey(record.x, record.y, record.z);
     this.blocks.set(k, record);
 
+    const cx = Math.floor(record.x / CHUNK_SIZE);
+    const cy = Math.floor(record.y / CHUNK_SIZE);
+    const vc = this.getOrCreateVoxelChunk(cx, cy);
+    const def = BLOCK_DEFS[record.type];
+    vc.set(
+      record.x - cx * CHUNK_SIZE,
+      record.y - cy * CHUNK_SIZE,
+      record.z,
+      blockTypeToId(record.type),
+      Boolean(def && def.solid && !def.transparent),
+      sourceToFlag(record.source),
+    );
+
     const ck = colKey(record.x, record.y);
     let zs = this.columns.get(ck);
     if (!zs) {
@@ -986,9 +1062,33 @@ export class BlockMap {
     this.dirtyChunks.add(chunkKey(cx, cy));
   }
 
+  /**
+   * Marks the chunk containing (x, y) dirty, plus any adjacent chunk whose
+   * face visibility could be affected when (x, y) lies on a chunk boundary.
+   */
+  markBlockAreaDirty(x: number, y: number): void {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    this.markChunkDirty(cx, cy);
+
+    const lx = x - cx * CHUNK_SIZE;
+    const ly = y - cy * CHUNK_SIZE;
+    if (lx === 0) this.markChunkDirty(cx - 1, cy);
+    if (lx === CHUNK_SIZE - 1) this.markChunkDirty(cx + 1, cy);
+    if (ly === 0) this.markChunkDirty(cx, cy - 1);
+    if (ly === CHUNK_SIZE - 1) this.markChunkDirty(cx, cy + 1);
+  }
+
   consumeDirtyChunks(): string[] {
     const out = Array.from(this.dirtyChunks);
     this.dirtyChunks.clear();
+    return out;
+  }
+
+  consumeDirtyBlockChanges(): Array<{ x: number; y: number; z: number }> {
+    if (this.dirtyBlockChanges.length === 0) return [];
+    const out = this.dirtyBlockChanges.slice();
+    this.dirtyBlockChanges.length = 0;
     return out;
   }
 

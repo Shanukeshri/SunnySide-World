@@ -81,6 +81,9 @@ export class WorldV2 {
   public structures = new Map<string, StructureRecord>();
   public props = new Map<string, PropRecord>();
   public removedProps = new Set<string>();
+  // Asynchronous chunk generation queue (sorted by distance to camera center)
+  private pendingGenQueue: Array<{ cx: number; cy: number; key: string; distSq: number }> = [];
+  private pendingGenSet = new Set<string>();
 
   constructor(seed = 'minecraft-rpg-world', flatMode = false, testHeightsMode = false) {
     this.seed = seed;
@@ -101,6 +104,8 @@ export class WorldV2 {
     this.structures.clear();
     this.props.clear();
     this.removedProps.clear();
+    this.pendingGenQueue.length = 0;
+    this.pendingGenSet.clear();
   }
 
   public removeProp(propId: string, recordRemoved = true): PropRecord | null {
@@ -149,6 +154,77 @@ export class WorldV2 {
         this.getOrCreateChunk(ccx + dx, ccy + dy);
       }
     }
+  }
+
+  /**
+   * Queues missing chunks around (centerTileX, centerTileY) for asynchronous
+   * time-sliced generation so exploration never stalls the render loop.
+   */
+  requestChunksAround(centerTileX: number, centerTileY: number, radiusChunks = 3): void {
+    const ccx = Math.floor(centerTileX / CHUNK_SIZE);
+    const ccy = Math.floor(centerTileY / CHUNK_SIZE);
+
+    for (let dy = -radiusChunks; dy <= radiusChunks; dy++) {
+      for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
+        const cx = ccx + dx;
+        const cy = ccy + dy;
+        const key = chunkKey(cx, cy);
+        if (this.chunks.has(key) || this.pendingGenSet.has(key)) continue;
+        this.pendingGenSet.add(key);
+        this.pendingGenQueue.push({ cx, cy, key, distSq: dx * dx + dy * dy });
+      }
+    }
+  }
+
+  /**
+   * Generates queued chunks within the given millisecond budget (nearest first).
+   * Returns the number of chunks generated during this slice.
+   */
+  processAsyncGeneration(timeBudgetMs = 4.0): number {
+    if (this.pendingGenQueue.length === 0) return 0;
+    this.pendingGenQueue.sort((a, b) => a.distSq - b.distSq);
+
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let generated = 0;
+
+    while (this.pendingGenQueue.length > 0) {
+      const task = this.pendingGenQueue.shift()!;
+      this.pendingGenSet.delete(task.key);
+      if (this.chunks.has(task.key)) continue;
+
+      this.getOrCreateChunk(task.cx, task.cy);
+      // Mark newly generated chunk and its neighbors dirty so cross-chunk faces update
+      this.blockMap.markChunkDirty(task.cx, task.cy);
+      this.blockMap.markChunkDirty(task.cx - 1, task.cy);
+      this.blockMap.markChunkDirty(task.cx + 1, task.cy);
+      this.blockMap.markChunkDirty(task.cx, task.cy - 1);
+      this.blockMap.markChunkDirty(task.cx, task.cy + 1);
+      generated++;
+
+      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      if (elapsed >= timeBudgetMs) break;
+    }
+
+    return generated;
+  }
+
+  getPendingChunkCount(): number {
+    return this.pendingGenQueue.length;
+  }
+
+  peekChunk(cx: number, cy: number): ChunkData | undefined {
+    return this.chunks.get(chunkKey(cx, cy));
+  }
+
+  /** Non-generating terrain cell lookup for hot render paths. */
+  peekTerrainCell(x: number, y: number): TerrainCell | null {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cy = Math.floor(y / CHUNK_SIZE);
+    const chunk = this.chunks.get(chunkKey(cx, cy));
+    if (!chunk) return null;
+    const lx = x - cx * CHUNK_SIZE;
+    const ly = y - cy * CHUNK_SIZE;
+    return chunk.cells[ly * CHUNK_SIZE + lx] ?? null;
   }
 
   getOrCreateChunk(cx: number, cy: number): ChunkData {

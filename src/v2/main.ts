@@ -6,7 +6,20 @@ import { BLOCK_DEFS, PLAYER_HOTBAR_BLOCKS } from './blocks';
 import { EntityManagerV2 } from './entities';
 import { generateProceduralHouse } from './houses';
 import { InventoryManager, SaveStateV2 } from './inventory';
-import { CRAFT_RECIPES, CropType, ITEM_DEFS, NPC_TRADES, STARTER_QUESTS, TOOL_DEFS } from './items';
+import {
+  CRAFT_RECIPES,
+  CropType,
+  getBlockDigDuration,
+  getEquippedToolTier,
+  getToolHitDamage,
+  HIT_CONE_HALF_ARC_RAD,
+  HIT_CONE_RADIUS,
+  isTargetInHitCone,
+  ITEM_DEFS,
+  NPC_TRADES,
+  STARTER_QUESTS,
+  TOOL_DEFS,
+} from './items';
 import { CameraState, HEIGHT_STEP, HoverState, RendererV2, TILE_SIZE, WeatherType } from './renderer';
 import { WorldSystemsV2 } from './systems';
 import { BlockType, DebugViewOptions } from './types';
@@ -1387,6 +1400,130 @@ async function bootstrapV2(): Promise<void> {
 
   // --- Interact Handler ([E] key) ---
   let shownShaftTip = false;
+  let digState: { tileX: number; tileY: number; topZ: number; elapsed: number; duration: number } | null = null;
+  let digSwingTimer = 0;
+
+  function resolveDigDropId(blockType: BlockType): string {
+    if (blockType === 'ore_coal') return 'coal';
+    if (blockType === 'ore_iron') return 'iron_ore';
+    if (blockType === 'ore_gold') return 'gold_ore';
+    if (
+      blockType === 'dirt' ||
+      blockType === 'grass' ||
+      blockType === 'tilled_soil' ||
+      blockType === 'dirt_path' ||
+      blockType === 'mud' ||
+      blockType === 'magic_grass'
+    ) return 'dirt';
+    if (blockType === 'sand') return 'sand';
+    if (
+      blockType === 'wood_floor' ||
+      blockType === 'wood_wall' ||
+      blockType === 'fence' ||
+      blockType === 'door_closed' ||
+      blockType === 'door_open' ||
+      blockType === 'bridge' ||
+      blockType === 'pier'
+    ) return 'wood';
+    return 'stone';
+  }
+
+  function completeDigBlock(tx: number, ty: number, topZ: number): void {
+    const topBlock = world.blockMap.getBlock(tx, ty, topZ);
+    if (!topBlock) return;
+    if (topZ <= 0) {
+      showToast('Hit bedrock!');
+      return;
+    }
+    if (!world.removeTopBlock(tx, ty, 'player')) return;
+    audio.playBlockBreak();
+    const dropId = resolveDigDropId(topBlock.type);
+    const wx = tx + 0.5;
+    const wy = ty + 0.5;
+    inventory.spawnDrop(dropId, 1, wx, wy, Math.max(0, topZ - 1));
+    if (dropId === 'stone' && topZ <= 4 && Math.random() < 0.12) {
+      inventory.spawnDrop('coal', 1, wx, wy, Math.max(0, topZ - 1));
+    }
+    const cell = world.getTerrainCell(tx, ty);
+    if (!shownShaftTip && cell && topZ - 1 < cell.height - 1) {
+      shownShaftTip = true;
+      showToast('Excavating shaft! Place Mine Ladder / Rope (Build → Blocks) to climb out.');
+    }
+    const q = inventory.advanceQuest('q_mine_block', 1);
+    if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+    entities.spawnVfx('vfx_dust_general', wx, wy, Math.max(0, topZ - 1), 8, 0.06, 1.4);
+    netClient?.sendAction({ type: 'removeBlock', tx, ty, tz: topZ, authoritative: Boolean(netClient.isHost) });
+  }
+
+  function getDigTargetTile(): { tileX: number; tileY: number; topZ: number } | null {
+    // Prefer hovered tile if within reach; otherwise target 1 tile ahead along 8-dir movement angle
+    if (hover) {
+      const dist = Math.hypot(hover.tileX + 0.5 - entities.player.x, hover.tileY + 0.5 - entities.player.y);
+      if (dist <= 3.0) {
+        const tz = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
+        if (tz >= 0) return { tileX: hover.tileX, tileY: hover.tileY, topZ: tz };
+      }
+    }
+    const fx = Math.floor(entities.player.x + Math.cos(entities.facingAngle) * 1.0);
+    const fy = Math.floor(entities.player.y + Math.sin(entities.facingAngle) * 1.0);
+    const tz = world.blockMap.getColumnTopZ(fx, fy);
+    if (tz >= 0) return { tileX: fx, tileY: fy, topZ: tz };
+    return null;
+  }
+
+  function performDirectionalToolHit(tool: typeof entities.activeTool): boolean {
+    const tier = getEquippedToolTier(tool, (id) => inventory.countItem(id));
+    const dmg = getToolHitDamage(tool, tier);
+    if (dmg <= 0) return false;
+    const angle = entities.facingAngle;
+    const ax = entities.player.x;
+    const ay = entities.player.y;
+    const aimX = ax + Math.cos(angle) * HIT_CONE_RADIUS * 0.7;
+    const aimY = ay + Math.sin(angle) * HIT_CONE_RADIUS * 0.7;
+    const cone = { angle, radius: HIT_CONE_RADIUS, halfArcRad: HIT_CONE_HALF_ARC_RAD };
+
+    const hit = entities.damageNearbyEnemies(
+      aimX,
+      aimY,
+      dmg,
+      ax,
+      ay,
+      'local',
+      !netClient || netClient.isHost,
+      world,
+      cone,
+    );
+    if (hit && netClient && !netClient.isHost) {
+      netClient.sendAction({ type: 'attackAt', wx: aimX, wy: aimY, dmg, ax, ay });
+    }
+
+    // Any tool can also strike trees inside the 30° / 1.5-block cone (axe hits hardest)
+    const treeDmg = tool === 'axe' ? Math.max(3, Math.round(dmg / 4)) : Math.max(1, Math.round(dmg / 8));
+    const nearProps = world.getPropsInBounds(
+      Math.floor(ax) - 2,
+      Math.floor(ax) + 2,
+      Math.floor(ay) - 2,
+      Math.floor(ay) + 2,
+    );
+    const tree = nearProps.find(
+      (pr) =>
+        (pr.type.includes('tree') || pr.type === 'conifer') &&
+        isTargetInHitCone(ax, ay, pr.x + 0.5, pr.y + 0.5, angle, HIT_CONE_RADIUS, HIT_CONE_HALF_ARC_RAD),
+    );
+    if (tree) {
+      const res = systems.hitTree(tree.id, treeDmg);
+      entities.spawnVfx('vfx_dust_general', tree.x + 0.5, tree.y + 0.5, tree.z, 8, 0.06, 1.4);
+      if (res.felled) {
+        inventory.spawnDrop('wood', 3 + Math.floor(Math.random() * 2), tree.x + 0.5, tree.y + 0.5, tree.z);
+        inventory.spawnDrop('sapling', 1, tree.x + 0.5, tree.y + 0.5, tree.z);
+        const q = inventory.advanceQuest('q_chop_tree', 1);
+        if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
+        netClient?.sendAction({ type: 'removeProp', propId: tree.id, tx: tree.x, ty: tree.y });
+      }
+      return true;
+    }
+    return hit;
+  }
   function handleInteract(): void {
     if (interactCooldown > 0 || entities.isDead) return;
     interactCooldown = 0.25;
@@ -1505,129 +1642,30 @@ async function bootstrapV2(): Promise<void> {
     netClient?.sendAction({ type: 'playerAnim', anim: 'DOING', x: entities.player.x, y: entities.player.y });
   }
 
-  // --- Execute Active Tool Action (unified TOOL_DEFS + real drops + SFX) ---
+  // --- Execute Active Tool Action ---
+  // • Block placement (hammer): uses clicked tile's UPPER face (no floating preview)
+  // • Fishing rod: uses clicked water tile
+  // • All other tools: directional 8-dir 30° (±15°) cone, 1.5-block radius from foot (ignores click pos)
+  // • Digging/mining: handled continuously by hold-to-dig in the frame loop
   function executeActiveTool(isShift: boolean): void {
-    if (!hover || toolCooldown > 0 || entities.isDead) return;
+    if (toolCooldown > 0 || entities.isDead) return;
     const tool = entities.activeTool;
     const def = TOOL_DEFS[tool];
-    const worldX = hover.tileX + 0.5;
-    const worldY = hover.tileY + 0.5;
-    const dist = Math.hypot(worldX - entities.player.x, worldY - entities.player.y);
-    if (dist > def.range + 1.5 && tool !== 'hammer') return;
 
-    toolCooldown = def.cooldown;
-    if (def.staminaCost > 0 && !inventory.creativeMode) {
-      entities.player.stamina = Math.max(0, entities.player.stamina - def.staminaCost);
-    }
-    entities.playerEntity.anim.flipX = worldX < entities.playerEntity.position.x;
-
-    let anim: 'AXE' | 'MINING' | 'DIG' | 'ATTACK' | 'WATERING' | 'HAMMERING' | 'CASTING' | 'DOING' = def.animName;
-    if (tool === 'axe') {
-      audio.playChop();
-      const hit = entities.damageNearbyEnemies(worldX, worldY, def.damage, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost, world);
-      if (hit && netClient && !netClient.isHost) {
-        netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: def.damage, ax: entities.player.x, ay: entities.player.y });
-      }
-      const nearProps = world.getPropsInBounds(Math.floor(worldX) - 2, Math.floor(worldX) + 2, Math.floor(worldY) - 2, Math.floor(worldY) + 2);
-      const tree = nearProps.find((pr) => (pr.type.includes('tree') || pr.type === 'conifer') && Math.hypot(pr.x + 0.5 - worldX, pr.y + 0.5 - worldY) < 1.8);
-      if (tree) {
-        const res = systems.hitTree(tree.id, 3);
-        entities.spawnVfx('vfx_dust_general', tree.x + 0.5, tree.y + 0.5, tree.z, 8, 0.06, 1.4);
-        if (res.felled) {
-          inventory.spawnDrop('wood', 3 + Math.floor(Math.random() * 2), tree.x + 0.5, tree.y + 0.5, tree.z);
-          inventory.spawnDrop('sapling', 1, tree.x + 0.5, tree.y + 0.5, tree.z);
-          const q = inventory.advanceQuest('q_chop_tree', 1);
-          if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
-          netClient?.sendAction({ type: 'removeProp', propId: tree.id, tx: tree.x, ty: tree.y });
-        }
-      }
-    } else if (tool === 'pickaxe') {
-      audio.playMine();
-      const hit = entities.damageNearbyEnemies(worldX, worldY, def.damage, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost, world);
-      if (hit && netClient && !netClient.isHost) {
-        netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: def.damage, ax: entities.player.x, ay: entities.player.y });
-      }
-      const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
-      const topBlock = topZ >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, topZ) : undefined;
-      if (topBlock && topZ <= 0) {
-        showToast('Hit bedrock!');
-      } else if (topBlock && world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
-        audio.playBlockBreak();
-        const dropId =
-          topBlock.type === 'ore_coal' ? 'coal'
-          : topBlock.type === 'ore_iron' ? 'iron_ore'
-          : topBlock.type === 'ore_gold' ? 'gold_ore'
-          : topBlock.type === 'dirt' || topBlock.type === 'grass' || topBlock.type === 'tilled_soil' || topBlock.type === 'dirt_path' ? 'dirt'
-          : topBlock.type === 'sand' ? 'sand'
-          : 'stone';
-        inventory.spawnDrop(dropId, 1, worldX, worldY, hover.targetZ);
-        if (dropId === 'stone' && topZ <= 4 && Math.random() < 0.12) {
-          inventory.spawnDrop('coal', 1, worldX, worldY, hover.targetZ);
-        }
-        const cell = world.getTerrainCell(hover.tileX, hover.tileY);
-        if (!shownShaftTip && cell && topZ - 1 < cell.height - 1) {
-          shownShaftTip = true;
-          showToast('Excavating shaft! Place Mine Ladder / Rope (Build → Blocks) to climb out.');
-        }
-        const q = inventory.advanceQuest('q_mine_block', 1);
-        if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
-        entities.spawnVfx('vfx_dust_general', worldX, worldY, Math.max(0, topZ - 1), 8, 0.06, 1.4);
-        netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
-      }
-    } else if (tool === 'sword') {
-      audio.playSwing();
-      const bonus = inventory.countItem('iron_sword') > 0 ? 12 : 0;
-      const hit = entities.damageNearbyEnemies(worldX, worldY, def.damage + bonus, entities.player.x, entities.player.y, 'local', !netClient || netClient.isHost, world);
-      if (hit && netClient && !netClient.isHost) {
-        netClient.sendAction({ type: 'attackAt', wx: worldX, wy: worldY, dmg: def.damage + bonus, ax: entities.player.x, ay: entities.player.y });
-      }
-    } else if (tool === 'shovel') {
-      audio.playDig();
-      const c = world.getTerrainCell(hover.tileX, hover.tileY);
-      if (c && c.waterLevel === 0) {
-        const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
-        const topBlock = topZ >= 0 ? world.blockMap.getBlock(hover.tileX, hover.tileY, topZ) : undefined;
-        const softDigTypes = new Set<BlockType>(['grass', 'dirt', 'sand', 'mud', 'snow', 'tilled_soil', 'dirt_path', 'magic_grass']);
-        if (isShift && topBlock && softDigTypes.has(topBlock.type)) {
-          if (topZ <= 0) {
-            showToast('Hit bedrock!');
-          } else if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
-            audio.playBlockBreak();
-            const dropId = topBlock.type === 'sand' ? 'sand' : 'dirt';
-            inventory.spawnDrop(dropId, 1, worldX, worldY, Math.max(0, topZ - 1));
-            entities.spawnVfx('vfx_dust_general', worldX, worldY, Math.max(0, topZ - 1), 8, 0.06, 1.3);
-            netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
-            if (!shownShaftTip && topZ - 1 < c.height - 1) {
-              shownShaftTip = true;
-              showToast('Excavating shaft! Place Mine Ladder / Rope (Build → Blocks) to climb out.');
-            }
-          }
-        } else if (topBlock?.type === 'tilled_soil' && !systems.crops.has(systems.cropKey(hover.tileX, hover.tileY))) {
-          // Plant first available seed!
-          const seedSlot = inventory.bag.find((s) => s && ITEM_DEFS[s.itemId]?.category === 'seed' && ITEM_DEFS[s.itemId]?.cropId);
-          if (seedSlot) {
-            const cropId = ITEM_DEFS[seedSlot.itemId].cropId as CropType;
-            inventory.removeItem(seedSlot.itemId, 1);
-            systems.plantCrop(hover.tileX, hover.tileY, topZ + 1, cropId);
-            showToast(`Planted ${cropId}!`);
-          }
-        } else {
-          const placed = world.placeBlock('tilled_soil', hover.tileX, hover.tileY, Math.max(0, topZ), 'player', { allowOverwrite: true });
-          if (placed.ok) {
-            entities.spawnVfx('vfx_dust_general', worldX, worldY, Math.max(1, topZ + 1), 8, 0.06, 1.2);
-            netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: hover.tileX, ty: hover.tileY, tz: Math.max(0, topZ), authoritative: Boolean(netClient.isHost) });
-          }
-        }
-      }
-    } else if (tool === 'water') {
-      audio.playWater();
-      if (systems.waterCrop(hover.tileX, hover.tileY)) {
-        showToast('Crop watered!');
-      }
-      entities.spawnVfx('vfx_glint_1', worldX, worldY, hover.targetZ, 6, 0.08, 1.5);
-    } else if (tool === 'rod') {
+    // 1. Fishing rod keeps click-based water casting
+    if (tool === 'rod') {
+      if (!hover) return;
+      const worldX = hover.tileX + 0.5;
+      const worldY = hover.tileY + 0.5;
+      const dist = Math.hypot(worldX - entities.player.x, worldY - entities.player.y);
+      if (dist > def.range + 1.5) return;
       const waterCell = world.getTerrainCell(hover.tileX, hover.tileY);
       if (waterCell && waterCell.waterLevel > 0) {
+        toolCooldown = def.cooldown;
+        if (def.staminaCost > 0 && !inventory.creativeMode) {
+          entities.player.stamina = Math.max(0, entities.player.stamina - def.staminaCost);
+        }
+        entities.playerEntity.anim.flipX = worldX < entities.playerEntity.position.x;
         if (entities.fishingState === 'NONE') {
           audio.playCast();
           setTimeout(() => audio.playSplash(), 180);
@@ -1639,30 +1677,92 @@ async function bootstrapV2(): Promise<void> {
           entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ, 4, 0.08, 1.5);
         }
         netClient?.sendAction({ type: 'playerAnim', anim: 'CASTING', x: entities.player.x, y: entities.player.y });
+      }
+      return;
+    }
+
+    // 2. Active block equipped (hammer): click places on clicked tile's UPPER face
+    if (tool === 'hammer') {
+      if (!hover) return;
+      if (isShift) {
+        // Shift+hold with hammer digs using hold-to-dig timer in frame loop
         return;
       }
-    } else if (tool === 'hammer') {
-      if (isShift) {
-        const topZ = world.blockMap.getColumnTopZ(hover.tileX, hover.tileY);
-        if (world.removeTopBlock(hover.tileX, hover.tileY, 'player')) {
-          audio.playBlockBreak();
-          entities.spawnVfx('vfx_dust_general', worldX, worldY, hover.targetZ, 8, 0.06, 1.3);
-          netClient?.sendAction({ type: 'removeBlock', tx: hover.tileX, ty: hover.tileY, tz: topZ, authoritative: Boolean(netClient.isHost) });
-        }
-      } else if (hover.canPlace) {
+      if (hover.canPlace) {
+        toolCooldown = def.cooldown;
+        const worldX = hover.tileX + 0.5;
+        const worldY = hover.tileY + 0.5;
         const placed = world.placeBlock(selectedBlock, hover.tileX, hover.tileY, hover.targetZ, 'player');
         if (placed.ok) {
           audio.playBuild();
           const q = inventory.advanceQuest('q_build_block', 1);
           if (q.completed && q.reward) showToast(`Quest Complete: ${q.reward.title}!`);
           entities.spawnVfx('vfx_glint_2', worldX, worldY, hover.targetZ + 1, 4, 0.06, 1.4);
+          entities.triggerAction('HAMMERING');
           netClient?.sendAction({ type: 'placeBlock', blockType: selectedBlock, tx: hover.tileX, ty: hover.tileY, tz: hover.targetZ, authoritative: Boolean(netClient.isHost) });
         }
       }
-    } else {
-      handleInteract();
       return;
     }
+
+    // 3. All other tools: ignore click position — hit in 8-direction 30° (±15°) cone, 1.5-block radius
+    toolCooldown = def.cooldown;
+    if (def.staminaCost > 0 && !inventory.creativeMode) {
+      entities.player.stamina = Math.max(0, entities.player.stamina - def.staminaCost);
+    }
+    const facingCos = Math.cos(entities.facingAngle);
+    if (Math.abs(facingCos) > 0.01) {
+      entities.playerEntity.anim.flipX = facingCos < 0;
+    }
+
+    const anim: 'AXE' | 'MINING' | 'DIG' | 'ATTACK' | 'WATERING' | 'HAMMERING' | 'CASTING' | 'DOING' = def.animName;
+    if (tool === 'axe') {
+      audio.playChop();
+    } else if (tool === 'pickaxe') {
+      audio.playMine();
+    } else if (tool === 'sword') {
+      audio.playSwing();
+    } else if (tool === 'shovel') {
+      audio.playDig();
+      // Quick tap tills / plants at the tile ahead along movement direction (holding digs block!)
+      const fx = Math.floor(entities.player.x + Math.cos(entities.facingAngle) * 1.0);
+      const fy = Math.floor(entities.player.y + Math.sin(entities.facingAngle) * 1.0);
+      const c = world.getTerrainCell(fx, fy);
+      if (c && c.waterLevel === 0 && !isShift) {
+        const topZ = world.blockMap.getColumnTopZ(fx, fy);
+        const topBlock = topZ >= 0 ? world.blockMap.getBlock(fx, fy, topZ) : undefined;
+        if (topBlock?.type === 'tilled_soil' && !systems.crops.has(systems.cropKey(fx, fy))) {
+          const seedSlot = inventory.bag.find((s) => s && ITEM_DEFS[s.itemId]?.category === 'seed' && ITEM_DEFS[s.itemId]?.cropId);
+          if (seedSlot) {
+            const cropId = ITEM_DEFS[seedSlot.itemId].cropId as CropType;
+            inventory.removeItem(seedSlot.itemId, 1);
+            systems.plantCrop(fx, fy, topZ + 1, cropId);
+            showToast(`Planted ${cropId}!`);
+          }
+        } else if (topBlock && (topBlock.type === 'grass' || topBlock.type === 'dirt')) {
+          const placed = world.placeBlock('tilled_soil', fx, fy, Math.max(0, topZ), 'player', { allowOverwrite: true });
+          if (placed.ok) {
+            entities.spawnVfx('vfx_dust_general', fx + 0.5, fy + 0.5, Math.max(1, topZ + 1), 6, 0.06, 1.1);
+            netClient?.sendAction({ type: 'placeBlock', blockType: 'tilled_soil', tx: fx, ty: fy, tz: Math.max(0, topZ), authoritative: Boolean(netClient.isHost) });
+          }
+        }
+      }
+    } else if (tool === 'water') {
+      audio.playWater();
+      const fx = Math.floor(entities.player.x + Math.cos(entities.facingAngle) * 1.0);
+      const fy = Math.floor(entities.player.y + Math.sin(entities.facingAngle) * 1.0);
+      if (systems.waterCrop(fx, fy)) {
+        showToast('Crop watered!');
+      }
+      entities.spawnVfx('vfx_glint_1', fx + 0.5, fy + 0.5, entities.player.z, 6, 0.08, 1.5);
+    } else if (tool === 'carry') {
+      handleInteract();
+      performDirectionalToolHit(tool);
+      return;
+    }
+
+    // Any tool can hit entities/trees in the 30° (±15°) cone within 1.5 blocks
+    performDirectionalToolHit(tool);
 
     entities.triggerAction(anim);
     netClient?.sendAction({ type: 'playerAnim', anim, x: entities.player.x, y: entities.player.y });
@@ -1965,6 +2065,11 @@ async function bootstrapV2(): Promise<void> {
       if (nextWeather) weather = nextWeather;
     },
     getEnvironment: () => ({ gameMinutes, weather }),
+    getOptimizationStats: () => ({
+      ...renderer.chunkManager.getStats(),
+      pendingAsyncChunkGen: world.getPendingChunkCount(),
+      totalWorldBlocks: world.blockMap.getBlockCount(),
+    }),
   };
 
   const params = new URLSearchParams(window.location.search);
@@ -1990,9 +2095,64 @@ async function bootstrapV2(): Promise<void> {
       if (toolCooldown > 0) toolCooldown = Math.max(0, toolCooldown - dt);
       if (interactCooldown > 0) interactCooldown = Math.max(0, interactCooldown - dt);
 
-      // Smooth hold-to-use repeat for continuous chopping/mining/building (mouse or touch)
-      if ((isMouseDown || isTouchActionDown) && TOOL_DEFS[entities.activeTool].canHoldRepeat && toolCooldown <= 0) {
-        executeActiveTool(mobileShift || keys.has('shift'));
+      // Hold-to-dig / mine progress + smooth hold-to-use repeat (mouse or touch)
+      const isHoldingAction = isMouseDown || isTouchActionDown;
+      const activeTool = entities.activeTool;
+      const isShiftHeld = mobileShift || keys.has('shift');
+      const canDigWithTool =
+        activeTool !== 'rod' &&
+        activeTool !== 'water' &&
+        (activeTool !== 'hammer' || isShiftHeld);
+
+      if (isHoldingAction && canDigWithTool && !entities.isDead) {
+        const target = getDigTargetTile();
+        if (target && target.topZ > 0) {
+          const topBlock = world.blockMap.getBlock(target.tileX, target.tileY, target.topZ);
+          if (topBlock) {
+            const tier = getEquippedToolTier(activeTool, (id) => inventory.countItem(id));
+            const duration = getBlockDigDuration(topBlock.type, activeTool, tier);
+            if (
+              !digState ||
+              digState.tileX !== target.tileX ||
+              digState.tileY !== target.tileY ||
+              digState.topZ !== target.topZ
+            ) {
+              digState = {
+                tileX: target.tileX,
+                tileY: target.tileY,
+                topZ: target.topZ,
+                elapsed: 0,
+                duration,
+              };
+            } else {
+              digState.duration = duration;
+              digState.elapsed += dt;
+            }
+
+            digSwingTimer -= dt;
+            if (digSwingTimer <= 0) {
+              digSwingTimer = TOOL_DEFS[activeTool].cooldown;
+              entities.triggerAction(TOOL_DEFS[activeTool].animName);
+              entities.spawnVfx('vfx_dust_general', target.tileX + 0.5, target.tileY + 0.5, Math.max(0, target.topZ - 1), 3, 0.04, 0.9);
+            }
+
+            if (digState.elapsed >= digState.duration) {
+              completeDigBlock(digState.tileX, digState.tileY, digState.topZ);
+              digState = null;
+            }
+          } else {
+            digState = null;
+          }
+        } else {
+          digState = null;
+        }
+      } else {
+        digState = null;
+        digSwingTimer = 0;
+      }
+
+      if (isHoldingAction && TOOL_DEFS[activeTool].canHoldRepeat && toolCooldown <= 0 && !digState) {
+        executeActiveTool(isShiftHeld);
       }
 
       gameMinutes = (gameMinutes + dt * 3) % (24 * 60);
@@ -2092,7 +2252,9 @@ async function bootstrapV2(): Promise<void> {
 
       const centerTileX = Math.floor(cam.x / TILE_SIZE);
       const centerTileY = Math.floor(cam.y / TILE_SIZE);
-      world.ensureChunksAround(centerTileX, centerTileY, 3);
+      // Async time-sliced chunk generation prevents frame drops during exploration
+      world.requestChunksAround(centerTileX, centerTileY, 3);
+      world.processAsyncGeneration(4.0);
 
       if (!netClient || netClient.isHost) {
         entities.spawnAnimalsInVisibleChunks(world, entities.player.x, entities.player.y);
@@ -2141,6 +2303,14 @@ async function bootstrapV2(): Promise<void> {
           systems,
           drops: inventory.drops,
           floatingTexts: inventory.floatingTexts,
+          digProgress: digState
+            ? {
+                tileX: digState.tileX,
+                tileY: digState.tileY,
+                topZ: digState.topZ,
+                progress: Math.min(1, digState.elapsed / Math.max(0.05, digState.duration)),
+              }
+            : null,
         },
       );
     }

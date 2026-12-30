@@ -139,6 +139,160 @@ export const TOOL_DEFS: Record<ToolDef['id'], ToolDef> = {
   },
 };
 
+export const TOOL_TIER_MULTIPLIER: Record<ToolTier, number> = {
+  wood: 1.0,
+  stone: 1.45,
+  iron: 2.0,
+  gold: 2.6,
+  crystal: 3.2,
+};
+
+export const TOOL_HIT_BASE_DAMAGE: Record<ToolDef['id'], number> = {
+  sword: 22,
+  axe: 14,
+  pickaxe: 12,
+  shovel: 8,
+  hammer: 6,
+  water: 4,
+  carry: 4,
+  rod: 0,
+};
+
+export const HIT_CONE_RADIUS = 1.5; // blocks from character foot
+export const HIT_CONE_HALF_ARC_RAD = (15 * Math.PI) / 180; // ±15° (30° total)
+
+/**
+ * Quantize a movement vector to the nearest of the 8 cardinal/diagonal directions.
+ */
+export function compute8DirAngle(dx: number, dy: number, fallbackAngle = 0): number {
+  if (Math.hypot(dx, dy) < 0.05) return fallbackAngle;
+  const raw = Math.atan2(dy, dx);
+  const step = Math.PI / 4; // 45°
+  return Math.round(raw / step) * step;
+}
+
+/**
+ * Wrap any radian angle delta to [-π, π].
+ */
+export function wrapAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Check whether target (tx, ty) falls inside the cone anchored at attacker foot (ax, ay).
+ */
+export function isTargetInHitCone(
+  ax: number,
+  ay: number,
+  tx: number,
+  ty: number,
+  facingAngle: number,
+  radius = HIT_CONE_RADIUS,
+  halfArcRad = HIT_CONE_HALF_ARC_RAD,
+): boolean {
+  const dx = tx - ax;
+  const dy = ty - ay;
+  const dist = Math.hypot(dx, dy);
+  if (dist > radius) return false;
+  if (dist < 0.15) return true;
+  const targetAngle = Math.atan2(dy, dx);
+  return Math.abs(wrapAngleRad(targetAngle - facingAngle)) <= halfArcRad;
+}
+
+/**
+ * Determine the best owned material tier for a given tool.
+ */
+export function getEquippedToolTier(
+  toolId: ToolDef['id'],
+  countItem: (itemId: string) => number,
+): ToolTier {
+  if (toolId === 'pickaxe') {
+    if (countItem('gold_pickaxe') > 0) return 'gold';
+    if (countItem('stone_pickaxe') > 0) return 'stone';
+  } else if (toolId === 'axe') {
+    if (countItem('iron_axe') > 0) return 'iron';
+  } else if (toolId === 'sword') {
+    if (countItem('iron_sword') > 0) return 'iron';
+  }
+  return 'wood';
+}
+
+/**
+ * Compute melee hit damage for any tool based on its type and material tier.
+ */
+export function getToolHitDamage(toolId: ToolDef['id'], tier: ToolTier): number {
+  const base = TOOL_HIT_BASE_DAMAGE[toolId] ?? 4;
+  if (base <= 0) return 0;
+  return Math.round(base * TOOL_TIER_MULTIPLIER[tier]);
+}
+
+type BlockDigCategory = 'soft' | 'wood' | 'stone' | 'ore';
+
+const SOFT_BLOCKS = new Set<BlockType>([
+  'grass', 'dirt', 'sand', 'mud', 'snow', 'tilled_soil', 'dirt_path',
+  'magic_grass', 'wheat_crop', 'carpet', 'water_bed',
+]);
+
+const WOOD_BLOCKS = new Set<BlockType>([
+  'wood_floor', 'wood_wall', 'door_closed', 'door_open', 'fence',
+  'fence_gate_closed', 'fence_gate_open', 'bridge', 'pier', 'cliff_ladder',
+  'bed', 'table', 'chair', 'bookshelf', 'chest', 'workbench', 'signpost',
+  'potted_plant', 'torch', 'lantern', 'campfire',
+]);
+
+const ORE_BLOCKS = new Set<BlockType>([
+  'ore_coal', 'ore_iron', 'ore_gold', 'anvil',
+]);
+
+function getBlockDigCategory(blockType: BlockType): BlockDigCategory {
+  if (SOFT_BLOCKS.has(blockType)) return 'soft';
+  if (WOOD_BLOCKS.has(blockType)) return 'wood';
+  if (ORE_BLOCKS.has(blockType)) return 'ore';
+  return 'stone';
+}
+
+/**
+ * Compute hold-to-dig/destroy duration (in seconds) based on block hardness,
+ * tool appropriateness, and tool material tier.
+ */
+export function getBlockDigDuration(
+  blockType: BlockType,
+  toolId: ToolDef['id'],
+  tier: ToolTier,
+): number {
+  const category = getBlockDigCategory(blockType);
+  const baseHardness: Record<BlockDigCategory, number> = {
+    soft: 0.55,
+    wood: 0.95,
+    stone: 1.35,
+    ore: 1.9,
+  };
+
+  let appropriateness = 0.55; // wrong tool penalty (slower)
+  if (category === 'soft') {
+    if (toolId === 'shovel') appropriateness = 1.6;
+    else if (toolId === 'pickaxe') appropriateness = 0.9;
+    else if (toolId === 'axe') appropriateness = 0.7;
+  } else if (category === 'wood') {
+    if (toolId === 'axe') appropriateness = 1.6;
+    else if (toolId === 'pickaxe') appropriateness = 0.75;
+    else if (toolId === 'shovel') appropriateness = 0.65;
+  } else if (category === 'stone') {
+    if (toolId === 'pickaxe') appropriateness = 1.6;
+    else if (toolId === 'hammer') appropriateness = 1.1;
+  } else if (category === 'ore') {
+    if (toolId === 'pickaxe') appropriateness = 1.5;
+    else appropriateness = 0.35;
+  }
+
+  const tierSpeed = TOOL_TIER_MULTIPLIER[tier];
+  const raw = baseHardness[category] / (appropriateness * tierSpeed);
+  return Math.max(0.18, Math.min(4.5, raw));
+}
+
 export const CROP_TYPES = [
   'wheat',
   'carrot',
