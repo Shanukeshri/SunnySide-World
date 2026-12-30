@@ -1042,11 +1042,10 @@ async function bootstrapV2(): Promise<void> {
       const label = tool.id === 'hammer' ? BLOCK_DEFS[selectedBlock].name : tool.name;
       slot.className = `hotbar-slot${isActive ? ' active' : ''}`;
       slot.title = `${label} [${idx + 1}] — Left Click to use`;
-      slot.style.cssText = 'display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:3px; min-width:52px; height:52px;';
       slot.innerHTML = `
         <span class="slot-key">${idx + 1}</span>
-        <img src="${tool.icon}" alt="${label}" style="width:22px; height:22px; image-rendering:pixelated;" />
-        <span style="font-size:8.5px; font-weight:700; color:#451a03; max-width:48px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1;">${label}</span>
+        <img class="hotbar-slot-icon" src="${tool.icon}" alt="${label}" />
+        <span class="hotbar-slot-label">${label}</span>
       `;
       slot.onclick = () => {
         entities.activeTool = tool.id;

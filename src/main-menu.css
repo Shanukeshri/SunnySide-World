@@ -3,7 +3,7 @@
 /* Loading Screen */
 #loading-screen {
   position: absolute;
-  top: 0; left: 0; width: 100vw; height: 100vh;
+  top: 0; left: 0; width: 100vw; height: 100vh; height: 100dvh;
   background-color: rgba(15, 23, 42, 0.45);
   backdrop-filter: blur(4px);
   z-index: 99999;
@@ -59,7 +59,7 @@
 /* Main Menu Container */
 #main-menu {
   position: absolute;
-  top: 0; left: 0; width: 100vw; height: 100vh;
+  top: 0; left: 0; width: 100vw; height: 100vh; height: 100dvh;
   z-index: 9000;
   background-color: #0f172a; /* Fallback */
   overflow: hidden;
@@ -178,6 +178,58 @@
 
 .secondary-menu-btn:active {
   border-image: var(--border-square-btn-wood-pressed, url('/assets/cozy_ui/Buttons/Square/IsPressed/SquarePressedButton1_wood.png')) 10 fill / 10px stretch;
+}
+
+/* Mobile responsiveness for Main Menu & Loading Screen */
+@media (max-width: 600px) {
+  .loading-title {
+    font-size: 32px;
+  }
+  .loading-bar-container {
+    width: min(260px, 82vw);
+  }
+  .menu-brand {
+    margin-bottom: 28px;
+    padding: 0 16px;
+  }
+  .menu-title {
+    font-size: clamp(2rem, 11vw, 3.2rem);
+    letter-spacing: 2px;
+  }
+  .menu-subtitle {
+    font-size: 14px;
+  }
+  .menu-buttons {
+    width: min(270px, 84vw);
+    gap: 12px;
+  }
+  .menu-btn {
+    height: 48px;
+    font-size: 17px;
+  }
+}
+
+@media (max-height: 460px) {
+  .menu-brand {
+    margin-bottom: 16px;
+  }
+  .menu-title {
+    font-size: clamp(1.85rem, 6.5vw, 2.8rem);
+    margin-bottom: 4px;
+    text-shadow: 0 4px 0 #b45309, 0 6px 10px rgba(0, 0, 0, 0.5);
+  }
+  .menu-subtitle {
+    font-size: 13px;
+  }
+  .menu-buttons {
+    width: min(250px, 46vw);
+    gap: 8px;
+  }
+  .menu-btn {
+    height: 42px;
+    font-size: 16px;
+    gap: 10px;
+  }
 }
 
 .multiplayer-menu-btn {
